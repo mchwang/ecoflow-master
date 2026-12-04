@@ -103,7 +103,7 @@ docker run -d --name home-power -p 8787:8787 -v home-power-data:/data \
 
 ## Important
 
-- **It controls real equipment.** It turns grid charging on and off and changes your panel's reserve settings. Watch it in Dry-run first, and keep an eye on Activity after switching to Auto.
+- **It controls real equipment.** It turns grid charging on and off and changes your panel's reserve settings and operating mode (TOU or Self-powered). Watch it in Dry-run first, and keep an eye on Activity after switching to Auto.
 - **The panel doesn't always obey.** The controller works around the problems we've seen, but EcoFlow can change the panel's behaviour with a firmware update.
 - **Turn off Storm Guard** in the EcoFlow app if you don't want the panel charging to full from the grid on its own.
 - **Not affiliated with EcoFlow.** It uses EcoFlow's public developer API.
