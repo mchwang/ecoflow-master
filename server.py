@@ -87,12 +87,11 @@ DEFAULTS = {
     "bal_dpu1_left_wh": 500,     # ...or, once DPU 1's own solar is learned, less than this much DPU 1 solar (Wh)
     "bal_max_spread": 10,        # pause the fuller DPU when the two are this many % apart
     "bal_paused": 0,             # DPU we paused, 0 = none (persisted, so we only ever resume what we paused)
-    # Discharge control: the panel never runs the house from the battery below its backup reserve, so raising
-    # the reserve to the current level holds the battery; setting it back to the outage floor releases it.
-    "hold_mode": "dry-run",      # off | dry-run | auto: holding by reserve = level made the panel grid-charge at
-                                 # 4 kW (it tops up to the reserve), so it stays log-only until a safe method is verified
+    # Discharge control: the panel's TOU mode keeps the house on grid off-peak (holds the battery); Self-powered
+    # runs the house from the battery down to the backup reserve (releases it, making room for solar).
+    "hold_mode": "dry-run",      # off | dry-run | auto
     "outage_reserve_soc": 20,    # % always kept for outages (the reserve when the battery is released)
-    "reserve_held": None,        # reserve % we set to hold the battery (persisted, so we always release it)
+    "reserve_held": None,        # reserve % an older version set to hold the battery; run_hold sets it back once
     "wind_gust_mph": 20,         # a forecast gust above this in the next 24 h counts as outage risk...
     "wind_reserve_soc": 60,      # ...and raises the outage reserve to this %
     "wind_held": False,          # we raised the panel's reserves for wind (persisted, so we always set them back)
@@ -379,24 +378,42 @@ def set_solar_reserve(pct):
     reread_soon()
 
 
-def run_reserve(s, hold, why, leader, floor=None):
-    """Hold (reserve = battery level, raised in 2% steps as it fills) or release (reserve = outage floor).
-    Only the copy in control on Auto sends; any other copy releases a hold it left behind."""
-    floor, held = cfg["outage_reserve_soc"] if floor is None else floor, cfg["reserve_held"]
-    want = max(floor, round(s["soc"])) if hold else None
-    if cfg["mode"] == "auto" and cfg["hold_mode"] == "auto" and leader:
-        if want is None and held is not None:
-            set_reserve(s, floor); log(f"Battery released (reserve {floor:.0f}%): {why}")
-        elif want is not None and (held is None or want >= held + 2):
-            set_reserve(s, want); log(f"Battery {'held' if held is None else 'hold raised'} (reserve {want}%): {why}")
-        else:
-            return
-        cfg["reserve_held"] = want
-        save_cfg()
-    elif held is not None:
-        set_reserve(s, floor); log(f"Battery released (reserve {floor:.0f}%): this copy isn't controlling the panel now")
+TOU, SELF_POWERED = 1, 2  # the panel's smartBackupMode values (tested on the panel 2026-12-04)
+MODE_NAME = {0: "no backup mode", TOU: "TOU", SELF_POWERED: "Self-powered", 3: "scheduled tasks"}
+
+
+def set_panel_mode(n):
+    params = {"smartBackupMode": n, "epsModeInfo": False}  # the panel can't be in EPS mode and a backup mode at once
+    if DEMO:
+        demo["smartBackupMode"] = n
+    else:
+        api.set_shp2(SN, params)
+    reread_soon()
+
+
+def run_hold(s, hold, why, leader, now, floor=None):
+    """Hold the battery by putting the panel in TOU mode (it keeps the house on grid off-peak) and release it with
+    Self-powered (the house runs from the battery down to the backup reserve, which makes room for solar).
+    Only the copy in control on Auto sends; it resends at most every RESEND_S while the panel reports the other mode.
+    Off, Dry-run or another copy in control leave the panel in whatever mode it's in."""
+    floor = cfg["outage_reserve_soc"] if floor is None else floor
+    if cfg["reserve_held"] is not None:  # a hold by backup reserve, from before holds used the panel's mode
+        set_reserve(s, floor); log(f"Battery hold no longer uses the backup reserve: set it back to {floor:.0f}%")
         cfg["reserve_held"] = None
         save_cfg()
+    want, last, had = TOU if hold else SELF_POWERED, state.get("modeSet"), s.get("smartBackupMode")
+    if cfg["mode"] == "auto" and cfg["hold_mode"] == "auto" and leader:
+        if had == want:
+            return
+        if last is None or last[1] != want:
+            set_panel_mode(want)
+            log(f"Battery {'held' if hold else 'released'}: panel set to {MODE_NAME[want]} mode ({why})")
+        elif (now - last[0]).total_seconds() >= RESEND_S:
+            set_panel_mode(want)
+            log(f"Panel still in {MODE_NAME.get(had, had)} mode: sent {MODE_NAME[want]} again")
+        else:
+            return
+        state["modeSet"] = (now, want)
     elif cfg["mode"] != "off" and cfg["hold_mode"] != "off":
         tag = "standby" if cfg["mode"] == "auto" and cfg["hold_mode"] == "auto" else "dry-run"
         msg = f"[{tag}] would {'hold the battery' if hold else 'let the battery run the house'}"
@@ -539,11 +556,11 @@ def outage_floor(now, w):
 def run_wind(s, floor, wind, now, leader, known):
     """Wind: raise the panel's backup reserve (the house stops using the battery there; max 50%) and solar reserve
     (the panel grid-charges up to it) to the wind reserve. Calm: set both back to the outage reserve, once.
-    Only the copy in control on Auto raises; any copy sets back what it raised (like run_reserve), but only
+    Only the copy in control on Auto raises; any copy sets back what it raised, but only
     on a known calm forecast: with none loaded yet (restart during an Open-Meteo outage) it keeps them."""
     backup, last = min(floor, PANEL_MAX_RESERVE), state.get("windSet")
     if wind and leader and cfg["mode"] == "auto":
-        low_b = cfg["reserve_held"] is None and (s.get("backupReserveSoc") or 0) < backup  # a hold already sits above
+        low_b = (s.get("backupReserveSoc") or 0) < backup
         low_s = (s.get("solarReserveSoc") or 0) < floor
         if (low_b or low_s) and (last is None or (now - last).total_seconds() >= SOLAR_RESET_S):
             if low_b:
@@ -555,8 +572,7 @@ def run_wind(s, floor, wind, now, leader, known):
             save_cfg()
             log(f"Wind: set the panel's backup reserve to {backup:.0f}% and solar reserve to {floor:.0f}% ({wind})")
     elif not wind and known and cfg["wind_held"]:
-        if cfg["reserve_held"] is None:
-            set_reserve(s, floor)
+        set_reserve(s, floor)
         if (s.get("solarReserveSoc") or 0) > floor:
             set_solar_reserve(floor)
         state["windSet"] = None
@@ -685,7 +701,7 @@ def tick(now=None):
         held_waste = held_sim["wasted_wh"]
         if not c["open"]:  # off-peak outside the cheap window (SDG&E weekdays 10 AM-2 PM): look to the end of these hours
             held_waste = simulate(now, offpeak_end(now), s["soc"], hourly, profile, fallback_kw, {}, 0, c["capacity_wh"], floor, c["max_soc"])["wasted_wh"]
-        hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, cfg["reserve_held"] is not None)
+        hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, s.get("smartBackupMode") == TOU)
         held_now = hold and cfg["hold_mode"] == "auto"  # only plan on a hold we actually send
         sim = held_sim if held_now else simulate(now, deadline, s["soc"], *model)  # held: house on grid until the deadline
         c["load_hours"] = len(loads)
@@ -725,7 +741,7 @@ def tick(now=None):
         # Safety first: a failing write below (reserve, wind, DPU pause) must not skip the OFF resend.
         note_grid_charge(s, now, cfg["charging_by_us"], leader, floor)
         resend_off(s, now, leader)
-        run_reserve(s, hold, hold_why, leader, floor)
+        run_hold(s, hold, hold_why, leader, now, floor)
         run_wind(s, floor, wind, now, leader, w is not None or (cfg["lat"], cfg["lon"]) == (0, 0))  # no location: rule off
         bal = run_balance(s, c, now, hourly, leader, p1)
         note_battery_use(s, now)
@@ -752,7 +768,7 @@ def tick(now=None):
             "homeKwh": round(sim["home_wh"] / 1000, 1), "wastedKwh": round(sim["wasted_wh"] / 1000, 1),
             "sunrise": w and w["sunrise"], "sunset": w and w["sunset"], "forecast": forecast,
             "period": period, "season": season, "price": price, "effective": c,
-            "battery": {"hold": hold, "why": hold_why, "reserve": cfg["reserve_held"], "floor": floor, "wind": wind, "mode": cfg["hold_mode"]},
+            "battery": {"hold": hold, "why": hold_why, "panelMode": MODE_NAME.get(s.get("smartBackupMode")), "floor": floor, "wind": wind, "mode": cfg["hold_mode"]},
         }, savings=saved, balance=bal, control={"instance": INSTANCE, "holder": state.get("holder"), "leader": leader,
                     "referee": LEADER_URL or "this copy", "error": state.get("leaseError")})
 

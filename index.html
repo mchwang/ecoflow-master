@@ -431,7 +431,7 @@
         <label class="field">Max difference between DPUs %<small>The fuller one is paused until they're within 3%</small><input name="bal_max_spread" type="number" min="4" max="100"></label>
         <label class="field">Pause DPU 2 when DPU 1 ≥ %<input name="bal_full_soc" type="number" min="10" max="100"></label>
         <label class="field">Resume DPU 2 when DPU 1 ≤ %<input name="bal_release_soc" type="number" min="0" max="100"></label>
-        <label class="field">Battery hold (discharge control)<small>Holds the battery off-peak via the panel's reserve. Dry-run: logs only</small>
+        <label class="field">Battery hold (discharge control)<small>Switches the panel between TOU (holds the battery off-peak) and Self-powered (makes room for solar). Dry-run: logs only</small>
           <select name="hold_mode"><option value="off">Off</option><option value="dry-run">Dry-run (log only)</option><option value="auto">Auto</option></select></label>
         <label class="field">Outage reserve %<small>Always kept for outages; the battery is never used below this</small><input name="outage_reserve_soc" type="number" min="0" max="100" step="1"></label>
         <label class="field">Resume when DPU 1 solar left today &lt; Wh<small>Used once DPU 1's own solar is learned</small><input name="bal_dpu1_left_wh" type="number" min="0" step="100"></label>
@@ -610,7 +610,7 @@ async function refresh() {
     $('stitle').className = 'headline' + (d.kind === 'charging' ? ' warn' : '');
     $('sreason').textContent = why;
     const bt = d.battery;
-    $('sbatt').innerHTML = bt ? `${icon(bt.hold ? 'shield' : 'battery')}<b>Battery ${bt.hold ? (bt.mode === 'auto' ? 'held' : 'would be held') : 'free to run the house'}</b>${bt.reserve != null ? ` (reserve ${bt.reserve}%)` : ''}: ${esc(bt.why)}${bt.mode !== 'auto' ? ` <span class="mute">(battery hold: ${bt.mode})</span>` : ''}` : '';
+    $('sbatt').innerHTML = bt ? `${icon(bt.hold ? 'shield' : 'battery')}<b>Battery ${bt.hold ? (bt.mode === 'auto' ? 'held' : 'would be held') : 'free to run the house'}</b>${bt.panelMode ? ` (panel in ${bt.panelMode} mode)` : ''}: ${esc(bt.why)}${bt.mode !== 'auto' ? ` <span class="mute">(battery hold: ${bt.mode})</span>` : ''}` : '';
     const standby = st.config.mode === 'auto' && st.control && !st.control.leader;
     const acts = d.kind === 'planned' || d.kind === 'charging';
     $('smode').hidden = !acts && st.config.mode === 'auto' && !standby;
@@ -654,10 +654,10 @@ async function refresh() {
       : 'No forecast');
   }
 
-  const floor = d?.battery?.floor ?? s.backupReserveSoc, heldAt = d?.battery?.reserve;  // the panel's reserve moves while held
+  const floor = d?.battery?.floor ?? s.backupReserveSoc;
   const resWh = (floor || 0) / 100 * (s.fullCapWh || 0), resMin = s.loadWatt ? resWh / s.loadWatt * 60 : null;
   $('bfacts').innerHTML = [
-    ['Outage reserve', `${floor ?? '–'}% · ${(resWh / 1000).toFixed(1)} kWh`, (resMin ? `~${Math.floor(resMin / 60)}h ${Math.round(resMin % 60)}m at current load` : '') + (heldAt != null ? ` · held at ${heldAt}% now` : '')],
+    ['Outage reserve', `${floor ?? '–'}% · ${(resWh / 1000).toFixed(1)} kWh`, (resMin ? `~${Math.floor(resMin / 60)}h ${Math.round(resMin % 60)}m at current load` : '')],
     ['Max charge level', `${s.maxChargeSoc ?? '–'}%`, 'panel stops charging here'],
     ['Grid charge power', w(s.chargeWattPower), 'used to time grid charging']]
     .map(([k, v, sub]) => `<div><span>${k}</span><b class="num">${v}</b>${sub ? `<br><small>${sub}</small>` : ''}</div>`).join('');

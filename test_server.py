@@ -39,14 +39,15 @@ class Base(unittest.TestCase):
         self.addCleanup(server.db.conn.close)
         server.cfg.clear()
         server.cfg.update(server.DEFAULTS, mode="auto", hold_mode="auto", margin_min=900)  # big margin: charge window open all morning
-        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet"):
+        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet", "modeSet"):
             server.state.pop(k, None)
         server.state["status"] = None
         server.state["log"].clear()                            # log lines from one test mustn't count in the next
         p1 = mock.patch.object(server, "set_force_charge", wraps=server.set_force_charge)
         p2 = mock.patch.object(server, "set_dpu", wraps=server.set_dpu)
         p3 = mock.patch.object(server, "set_reserve", wraps=server.set_reserve)
-        self.force, self.dpu2, self.reserve = p1.start(), p2.start(), p3.start()
+        p4 = mock.patch.object(server, "set_panel_mode", wraps=server.set_panel_mode)
+        self.force, self.dpu2, self.reserve, self.mode = p1.start(), p2.start(), p3.start(), p4.start()
         self.addCleanup(mock.patch.stopall)
 
     def sent(self):
@@ -204,48 +205,64 @@ class Commands(Base):
     def reserves(self):
         return [c.args[1] for c in self.reserve.call_args_list]
 
-    def test_holds_battery_off_peak_then_releases_at_3pm(self):
-        soc = server.fetch()[0]["soc"]
-        server.tick(at(6))
-        self.assertEqual(self.reserves(), [round(soc)])         # held: reserve = current level
-        server.tick(at(15, 1))
-        self.assertEqual(self.reserves(), [round(soc), 20])     # part-peak: back to the outage floor
-        self.assertIsNone(server.cfg["reserve_held"])
+    def modes(self):
+        return [c.args[0] for c in self.mode.call_args_list]
 
-    def test_held_reserve_follows_the_battery_up(self):
-        s = server.fetch()[0]; s["soc"] = 40
+    def test_holds_battery_off_peak_then_releases_at_3pm(self):
         server.tick(at(6))
-        s["soc"] = 41; server.tick(at(6, 1))                    # +1%: no command
-        s["soc"] = 43; server.tick(at(6, 2))                    # +3%: raise
-        self.assertEqual(self.reserves(), [40, 43])
+        self.assertEqual(self.modes(), [server.TOU])            # held: the panel's TOU mode keeps the house on grid
+        self.assertEqual(server.demo["smartBackupMode"], server.TOU)
+        server.tick(at(6, 1))
+        self.assertEqual(self.modes(), [server.TOU])            # the panel took it: nothing more to send
+        server.tick(at(15, 1))
+        self.assertEqual(self.modes(), [server.TOU, server.SELF_POWERED])  # part-peak: the battery runs the house
+        self.assertEqual(self.reserves(), [])                   # the backup reserve is left alone
+
+    def test_resends_a_mode_the_panel_has_not_taken(self):
+        server.tick(at(6))
+        server.demo["smartBackupMode"] = server.SELF_POWERED    # the panel hasn't taken (or reported) TOU yet
+        server.tick(at(6, 4))
+        self.assertEqual(self.modes(), [server.TOU])            # too soon: it may still report it
+        server.tick(at(6, 5))
+        self.assertEqual(self.modes(), [server.TOU, server.TOU])
+        self.assertTrue(any("Panel still in Self-powered mode: sent TOU again" in l for l in server.state["log"]))
 
     def test_outage_and_handover_release_the_battery(self):
         server.tick(at(6))
         server.demo["gridOnline"] = 0
         server.tick(at(6, 1))
-        self.assertEqual(self.reserves()[-1], 20)
+        self.assertEqual(self.modes()[-1], server.SELF_POWERED)
         server.demo["gridOnline"] = 1
         server.tick(at(6, 2))                                   # held again
+        self.assertEqual(self.modes()[-1], server.TOU)
         server.db.claim_lease("other", time.time(), server.LEASE_TTL, force=True)
-        server.tick(at(6, 3))                                   # another copy in control: never leave it held
-        self.assertEqual(self.reserves()[-1], 20)
+        server.tick(at(6, 3))                                   # another copy in control: it sends, this one doesn't
+        self.assertEqual(len(self.modes()), 3)
+
+    def test_sets_back_a_hold_left_by_the_reserve(self):
+        server.cfg["reserve_held"] = 64                         # held by an older version through the backup reserve
+        server.tick(at(6))
+        self.assertEqual(self.reserves(), [20])
+        self.assertIsNone(server.cfg["reserve_held"])
 
     def test_releases_when_holding_would_waste_solar(self):
         server.cfg.update(pv_kw=40.0, pv_pr=1.0, lat=1.0)       # a huge array: holding would overflow
         sunny = {"hourly": [(at(h), 900, 0) for h in range(7, 18)], "sunrise": "06:38", "sunset": "17:04"}
+        server.fetch()[0]["smartBackupMode"] = server.TOU      # the panel holding the battery by itself
         with mock.patch.object(server, "get_weather", return_value=sunny):
             server.tick(at(8))
-        self.assertEqual(self.reserves(), [])                   # never held
+        self.assertEqual(self.modes(), [server.SELF_POWERED])  # never held: Self-powered makes room
         self.assertIn("solar", server.state["decision"]["battery"]["why"])
 
     def test_second_off_peak_block_releases_when_holding_would_waste_solar(self):
         server.planner.PLAN = server.planner.load_plan(SDGE)
         server.cfg.update(pv_kw=40.0, pv_pr=1.0, lat=1.0)       # a huge array: holding 10 AM-2 PM would overflow
         sunny = {"hourly": [(at(h, day=4), 900, 0) for h in range(7, 18)], "sunrise": "06:38", "sunset": "17:04"}
+        server.fetch()[0]["smartBackupMode"] = server.TOU      # the panel holding the battery by itself
         with mock.patch.object(server, "get_weather", return_value=sunny):
             server.tick(at(11, day=4))                          # Wednesday 11 AM: off-peak, but past the 6 AM deadline
         self.assertEqual(server.state["decision"]["period"], "off-peak")
-        self.assertEqual(self.reserves(), [])                   # never held
+        self.assertEqual(self.modes(), [server.SELF_POWERED])  # never held: Self-powered makes room
         self.assertIn("solar", server.state["decision"]["battery"]["why"])
 
     def test_weekend_morning_uses_the_weekend_window(self):
@@ -257,16 +274,16 @@ class Commands(Base):
         self.assertNotEqual(d["kind"], "outside")
 
     def test_hold_mode_dry_run_logs_but_still_grid_charges(self):
-        server.cfg["hold_mode"] = "dry-run"                     # the default until holding is safe on the panel
+        server.cfg["hold_mode"] = "dry-run"                     # the default for a new install
         server.tick(at(6))
-        self.assertEqual(self.reserves(), [])
+        self.assertEqual(self.modes(), [])
         self.assertEqual(self.sent(), [True])                   # grid charging stays automatic
         self.assertTrue(any("would hold the battery" in l for l in server.state["log"]))
 
     def test_dry_run_never_holds(self):
         server.cfg["mode"] = "dry-run"
         server.tick(at(6))
-        self.assertEqual(self.reserves(), [])
+        self.assertEqual(self.modes(), [])
         self.assertTrue(any("would hold the battery" in l for l in server.state["log"]))
 
     def test_force_charge_switches_at_most_every_15_minutes(self):  # 2026-11-16: on/off every ~30 min, 5 min on
@@ -520,7 +537,7 @@ class Commands(Base):
         for b in server.demo["batteries"]:
             b["forceCharge"] = "FORCE_CHARGE_ON"               # panel ignored our OFF
         server.state["leader"] = True                          # already in control: don't adopt the panel's ON
-        with mock.patch.object(server, "run_reserve", side_effect=RuntimeError("EcoFlow API error 1")):
+        with mock.patch.object(server, "run_hold", side_effect=RuntimeError("EcoFlow API error 1")):
             with self.assertRaises(RuntimeError):
                 server.tick(at(17))
         self.assertEqual(self.sent(), [False])
