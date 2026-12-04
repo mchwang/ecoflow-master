@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.2 — 2026-12-04
 
 ### Battery hold
 - Holds the battery by switching the panel to TOU mode and releases it with Self-powered mode, instead of raising the backup reserve. Releasing now works: in TOU mode the panel's own floor followed the battery up, so a full battery wasted solar before 3 PM.
