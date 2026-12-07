@@ -233,6 +233,22 @@ def load_profile(now, min_n=20):
     return {h: a[0] / a[1] for h, a in acc.items() if a[1] >= min_n}
 
 
+def simulate_held(now, until, s, hourly, p1, p2, profile, fallback_kw, cap, floor, max_soc):
+    """simulate() for a held battery (house on grid, no load on it). Each DPU charges only from its own panels
+    (2026-12-07: DPU 1 at 90% had 0.9 kWh of room for 1.9 kWh of its sun, DPU 2 1.1 kWh for 0.1 kWh; pooled, no waste),
+    so with learned per-DPU profiles each fills on its own; hours a DPU hasn't learned get its share of fallback_kw.
+    soc is the capacity-weighted level of the enabled DPUs, the ones the panel's own level counts."""
+    bats, own, total = s["batteries"], {1: p1, 2: p2}, sum(profile.values())
+    if not (total > 0 and bats and all(b["n"] in own and b["fullCapWh"] for b in bats)):
+        return simulate(now, until, s["soc"], hourly, profile, fallback_kw, {}, 0, cap, floor, max_soc)
+    runs = [(b, simulate(now, until, b["soc"], hourly, own[b["n"]],
+                         fallback_kw * sum(own[b["n"]].get(h, 0) for h in profile) / total,
+                         {}, 0, b["fullCapWh"], floor, max_soc)) for b in bats]
+    counted = [(b, r) for b, r in runs if b["enabled"]] or runs
+    return {"soc": sum(b["fullCapWh"] * r["soc"] for b, r in counted) / sum(b["fullCapWh"] for b, _ in counted),
+            **{k: sum(r[k] for _, r in runs) for k in ("solar_wh", "home_wh", "wasted_wh")}}
+
+
 def learned_kw(now, max_soc):
     return fit_array_kw(db.solar_samples(now.timestamp() - HISTORY_DAYS * 86400), max_soc)
 
@@ -520,8 +536,15 @@ SOLAR_RESET_S = 900  # the panel may report only every 15 min: don't resend befo
 def note_grid_charge(s, now, ours, leader=False, floor=None):
     """Warn when the battery charges from the grid without our force charge (2026-11-09: the panel topped
     up to its own 95% solar reserve after we turned force charge off, and the afternoon sun was wasted).
-    Grid into battery = grid draw beyond what the house needs after solar; >500 W starts, <100 W ends."""
-    into = (s["gridWatt"] or 0) - max(0, (s["loadWatt"] or 0) - (s["solarWatt"] or 0))
+    Grid into battery = grid draw beyond what the house needs after solar; >500 W starts, <100 W ends.
+    In TOU mode the panel keeps the house on grid and sends solar to the battery, so only grid beyond the house counts
+    (2026-12-07: a hold read as a grid charge and reset the solar reserve every 15 min). For 15 min after we send a
+    mode it wins over the reported one (the panel may report the old mode that long); after that the panel's report
+    does, since the user or another copy may have changed the mode since."""
+    last = state.get("modeSet")
+    mode = last[1] if last and (now - last[0]).total_seconds() < SOLAR_RESET_S else s.get("smartBackupMode")
+    solar_to_house = 0 if mode == TOU else (s["solarWatt"] or 0)
+    into = (s["gridWatt"] or 0) - max(0, (s["loadWatt"] or 0) - solar_to_house)
     was, floor = state.get("unplannedCharge"), cfg["outage_reserve_soc"] if floor is None else floor
     on = not ours and bool(s["gridOnline"]) and (into > 500 or (was is not None and into >= 100))
     # While wind holds the reserves up, the panel grid-charging to the wind reserve is the plan, not a fault.
@@ -705,10 +728,11 @@ def tick(now=None):
         if room and c["min_soc"] < want:
             c["target_why"] += f"; lowered so {room:.0f}% of afternoon sun fits"
         period, season, price = tou_period(now)
-        held_sim = simulate(now, deadline, s["soc"], hourly, profile, fallback_kw, {}, 0, c["capacity_wh"], floor, c["max_soc"])
+        held = (s, hourly, p1, p2, profile, fallback_kw, c["capacity_wh"], floor, c["max_soc"])
+        held_sim = simulate_held(now, deadline, *held)
         held_waste = held_sim["wasted_wh"]
         if not c["open"]:  # off-peak outside the cheap window (SDG&E weekdays 10 AM-2 PM): look to the end of these hours
-            held_waste = simulate(now, offpeak_end(now), s["soc"], hourly, profile, fallback_kw, {}, 0, c["capacity_wh"], floor, c["max_soc"])["wasted_wh"]
+            held_waste = simulate_held(now, offpeak_end(now), *held)["wasted_wh"]
         hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, s.get("smartBackupMode") == TOU)
         held_now = hold and cfg["hold_mode"] == "auto"  # only plan on a hold we actually send
         sim = held_sim if held_now else simulate(now, deadline, s["soc"], *model)  # held: house on grid until the deadline
