@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.4 — 2026-12-07
+
+### Battery hold
+- The solar each DPU would waste while held is worked out per DPU: each one charges only from its own panels. Counted as one battery, a nearly full DPU 1 looked like it had room in DPU 2, so the battery stayed held and solar was wasted (2026-12-07: ~1 kWh predicted as none).
+- While held, the dashboard's wasted solar and projected level come from the same per-DPU estimate; the level counts only the DPUs the panel counts (not a paused one).
+
+### Grid charge warning
+- Solar charging a held battery is no longer reported as an unplanned grid charge. In TOU mode the house runs on grid, so only grid power beyond the house counts. This stops the solar reserve being reset every 15 minutes during a hold.
+
 ## 0.5.3 — 2026-12-07
 
 ### DPU balancing

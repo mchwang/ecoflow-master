@@ -265,6 +265,76 @@ class Commands(Base):
         self.assertEqual(self.modes(), [server.SELF_POWERED])  # never held: Self-powered makes room
         self.assertIn("solar", server.state["decision"]["battery"]["why"])
 
+    def test_releases_when_one_dpu_would_overflow_though_the_pair_has_room(self):  # 2026-12-07
+        # Each DPU charges only from its own panels: DPU 1 at 90% has 0.9 kWh of room for 1.9 kWh of its sun,
+        # while DPU 2's empty 1.1 kWh gets 0.2 kWh. Pooled, 88% of 30.7 kWh has room for all 2.1 kWh: no waste.
+        server.cfg.update(capacity_wh=30720, lat=1.0)
+        s = server.fetch()[0]
+        s.update(soc=88, maxChargeSoc=95, smartBackupMode=server.TOU)
+        for b, soc, cap in zip(s["batteries"], (90, 86), (18432, 12288)):
+            b.update(soc=soc, fullCapWh=cap)
+        sunny = {"hourly": [(at(14), 450, 0), (at(15), 325, 0)], "sunrise": "06:38", "sunset": "17:04"}
+        with mock.patch.object(server, "get_weather", return_value=sunny), \
+                mock.patch.object(server, "dpu_profiles", return_value=({13: 2.5, 14: 2.5}, {13: 0.25, 14: 0.25})):
+            server.tick(at(13))
+        self.assertEqual(self.modes(), [server.SELF_POWERED])
+        self.assertIn("waste ~1.0 kWh", server.state["decision"]["battery"]["why"])
+
+    def test_dashboard_shows_the_per_dpu_waste_of_a_hold(self):
+        # DPU 1: 500 Wh of room, 600 Wh of sun -> 0.1 kWh wasted (in the gap: the hold stays); DPU 2 has room. Pooled, none.
+        server.cfg.update(capacity_wh=20000, lat=1.0)
+        s = server.fetch()[0]
+        s.update(soc=70, maxChargeSoc=95, smartBackupMode=server.TOU)
+        for b, soc in zip(s["batteries"], (90, 50)):
+            b.update(soc=soc, fullCapWh=10000)
+        sun = {"hourly": [(at(14), 1000, 0), (at(15), 0, 0)], "sunrise": "06:38", "sunset": "17:04"}
+        with mock.patch.object(server, "get_weather", return_value=sun), \
+                mock.patch.object(server, "dpu_profiles", return_value=({13: 0.6, 14: 0.6}, {13: 0.1, 14: 0.1})):
+            server.tick(at(13))
+            d = server.state["decision"]
+            self.assertTrue(d["battery"]["hold"])
+            self.assertEqual((d["wastedKwh"], d["projectedSoc"]), (0.1, 73.0))  # (95% + 51%) / 2
+            s["batteries"][1]["enabled"] = 0                   # DPU 2 paused: the panel's level counts DPU 1 only
+            server.tick(at(13, 1))
+        self.assertEqual(server.state["decision"]["projectedSoc"], 95.0)
+
+    def test_unlearned_hours_split_the_system_estimate_between_dpus(self):
+        s = {"soc": 50, "batteries": [{"n": 1, "soc": 50, "fullCapWh": 10000, "enabled": 1},
+                                      {"n": 2, "soc": 50, "fullCapWh": 10000, "enabled": 1}]}
+        hourly = [(at(10), 500), (at(11), 500)]                 # hour 10 learned by both, hour 9 by neither
+        per_dpu = server.simulate_held(at(9), at(11), s, hourly, {10: 3.0}, {10: 1.0}, {10: 4.0}, 2.0, 20000, 20, 95)
+        self.assertAlmostEqual(per_dpu["solar_wh"], 500 * 2.0 + 500 * 4.0)  # hour 9 at the system's 2 kW, not 2 x 2 kW
+
+    def test_solar_charging_right_after_we_sent_tou_is_not_a_grid_charge(self):  # the panel may report the old mode for 15 min
+        server.cfg.update(margin_min=30)
+        server.state["modeSet"] = (at(10, 59), server.TOU)
+        server.fetch()[0].update(smartBackupMode=server.SELF_POWERED, loadWatt=900, gridWatt=900, solarWatt=1800)
+        with mock.patch.object(server, "set_solar_reserve") as sr:
+            server.tick(at(11))
+        self.assertEqual(self.warned(), [])
+        sr.assert_not_called()
+
+    def test_an_old_sent_mode_gives_way_to_the_panels_report(self):  # hold Off, panel put in TOU by hand
+        server.cfg.update(margin_min=30, hold_mode="off")
+        server.state["modeSet"] = (at(10, 40), server.SELF_POWERED)  # our last release, 20 min ago
+        server.fetch()[0].update(smartBackupMode=server.TOU, loadWatt=900, gridWatt=900, solarWatt=1800)
+        with mock.patch.object(server, "set_solar_reserve") as sr:
+            server.tick(at(11))
+        self.assertEqual(self.warned(), [])
+        sr.assert_not_called()
+
+    def test_solar_charging_a_held_battery_is_not_a_grid_charge(self):  # 2026-12-07: reset the solar reserve all morning
+        server.cfg.update(margin_min=30)                       # no planned grid charge
+        s = server.fetch()[0]
+        s.update(smartBackupMode=server.TOU, loadWatt=900, gridWatt=900, solarWatt=1800)  # house on grid, sun into battery
+        with mock.patch.object(server, "set_solar_reserve") as sr:
+            server.tick(at(11))
+            self.assertEqual(self.warned(), [])
+            sr.assert_not_called()
+            s.update(gridWatt=4900)                             # 4 kW beyond the house: the panel grid-charging
+            server.tick(at(11, 1))
+        self.assertEqual(len(self.warned()), 1); self.assertIn("4000 W", self.warned()[0])
+
     def test_weekend_morning_uses_the_weekend_window(self):
         server.planner.PLAN = server.planner.load_plan(SDGE)
         with mock.patch.object(server, "get_weather", return_value=None):
