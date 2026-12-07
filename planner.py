@@ -373,8 +373,12 @@ def day_report(rows, cap_wh, max_gap_s=300):
     """One day's energy and money from the minute readings.
 
     rows: [(datetime, soc %, load_w, grid_w, solar_w[, battery_wh])] in time order; each reading holds until the next,
-    gaps over max_gap_s (app down) are skipped. Each minute the house takes solar first, then grid, then
-    battery; whatever solar and grid is left over goes into the battery. Grid kWh and $ are split by rate
+    gaps over max_gap_s (app down) are skipped. Each minute the house takes grid first, then solar, then battery;
+    whatever solar and grid is left over goes into the battery. Grid first: the panel draws grid for the house only
+    when it keeps the house on grid (TOU hold, force charge, battery at its floor), and then solar goes to the battery
+    (2026-12-07: solar first counted every hold's sun as grid charging, ~7.5 kWh/day reported, ~2.4 kWh real).
+    shortcut: a grid charge in Self-powered mode while solar runs the house counts up to the house load as grid_home;
+    upgrade if readings start recording the panel mode. Grid kWh and $ are split by rate
     period. Saved = what the house would have cost all from the grid minus what the grid actually cost, plus the
     battery's change over the day at the off-peak price (what refilling it from the grid would cost). Without that,
     a grid charge counts as a cost the day it's bought and solar stored in the battery counts for nothing until it's
@@ -401,7 +405,7 @@ def day_report(rows, cap_wh, max_gap_s=300):
         load, imp, solar = max(0.0, load), max(0.0, grid), max(0.0, solar or 0)
         period, season, price = tou_period(t)
         off_price = PLAN["prices"][season]["off-peak"]
-        sh = min(solar, load); gh = min(imp, load - sh)
+        gh = min(imp, load); sh = min(solar, load - gh)
         solar_home += sh * k; solar_batt += (solar - sh) * k
         grid_home[period] += gh * k; grid_batt[period] += (imp - gh) * k; grid_usd[period] += imp * k * price
         batt_home += (load - sh - gh) * k; home += load * k; without += load * k * price
@@ -418,6 +422,7 @@ def day_report(rows, cap_wh, max_gap_s=300):
             # share of everything that passed through the battery (charged today or drawn from earlier) not lost
             "batt_eff": min(100.0, (1 - balance / (into + max(0.0, -delta))) * 100)
                         if into + max(0.0, -delta) > 0.05 and balance >= -0.05 else None,  # unknown if meters disagree
+            "soc_start": rows[0][1] if rows else None,  # level at the day's first reading (midnight: the cheap window's start)
             "cost_without": without, "grid_cost": grid_cost, "battery_value": delta * off_price,
             "saved": without - grid_cost + delta * off_price}
 

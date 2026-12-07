@@ -190,6 +190,16 @@ class DayReport(unittest.TestCase):
         r = day_report(rows, 10000, max_gap_s=3600)
         self.assertAlmostEqual(r["batt_eff"], (4.5 + 0) / (0.2 + 4.5) * 100)          # ~96%, not 0%
 
+    def test_grid_runs_the_house_first(self):  # 2026-12-07: a hold (house on grid, sun into battery) read as grid charging
+        rows = [(at(11), 50, 900, 900, 1800), (at(12), 60, 0, 0, 0)]
+        r = day_report(rows, self.CAP, max_gap_s=3600)
+        self.assertAlmostEqual(r["grid_home"]["off-peak"], 0.9); self.assertAlmostEqual(r["grid_batt"]["off-peak"], 0)
+        self.assertAlmostEqual(r["solar_batt"], 1.8); self.assertAlmostEqual(r["solar_home"], 0)
+
+    def test_level_at_the_start_of_the_day(self):
+        self.assertEqual(day_report([(at(0), 23, 0, 0, 0), (at(0, 1), 22, 0, 0, 0)], self.CAP)["soc_start"], 23)
+        self.assertIsNone(day_report([], self.CAP)["soc_start"])
+
     def test_sources_balance_sinks(self):
         rows = [(at(9), 20, 800, 300, 900), (at(10), 25, 1200, 0, 400), (at(11), 22, 600, 3500, 100), (at(12), 40, 0, 0, 0)]
         r = day_report(rows, self.CAP, max_gap_s=3600)
