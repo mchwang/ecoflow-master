@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3 — 2026-12-07
+
+### DPU balancing
+- Pausing a DPU now works: the panel takes 2 as off and ignored the 0 sent before, so no pause had taken effect (resuming did). Tested on the panel 2026-12-04.
+- Resends a pause the panel hasn't taken, at most every 5 minutes.
+
 ## 0.5.2 — 2026-12-04
 
 ### Battery hold

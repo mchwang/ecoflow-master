@@ -39,7 +39,7 @@ class Base(unittest.TestCase):
         self.addCleanup(server.db.conn.close)
         server.cfg.clear()
         server.cfg.update(server.DEFAULTS, mode="auto", hold_mode="auto", margin_min=900)  # big margin: charge window open all morning
-        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet", "modeSet"):
+        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet", "modeSet", "dpuSet"):
             server.state.pop(k, None)
         server.state["status"] = None
         server.state["log"].clear()                            # log lines from one test mustn't count in the next
@@ -565,6 +565,29 @@ class Commands(Base):
             server.demo["solarReserveSoc"] = 95
             server.tick(at(1, 40))
             self.assertEqual(sr.call_count, 2)                 # only the copy in control on Auto sends
+
+    def test_pause_sends_2_which_the_panel_takes_as_off(self):
+        with mock.patch.object(server, "DEMO", False), mock.patch.object(server, "api") as api:
+            server.set_dpu(2, False)
+            server.set_dpu(2, True)
+        self.assertEqual([c.args[1] for c in api.set_shp2.call_args_list], [{"ch2EnableSet": 2}, {"ch2EnableSet": 1}])
+
+    def test_resends_a_pause_the_panel_has_not_taken(self):
+        server.cfg.update(margin_min=30, bal_mode="auto")       # no grid charge at 1 AM
+        server.fetch()
+        b1, b2 = server.demo["batteries"]
+        b1["soc"], b2["soc"] = 95, 90
+        server.tick(at(1))
+        self.assertEqual([c.args for c in self.dpu2.call_args_list], [(2, False)])
+        b2["enabled"] = 1                                      # the panel ignored it
+        server.tick(at(1, server.RESEND_S // 60 - 1))
+        self.assertEqual(self.dpu2.call_count, 1)              # not before RESEND_S
+        server.tick(at(1, server.RESEND_S // 60))
+        self.assertEqual([c.args for c in self.dpu2.call_args_list], [(2, False), (2, False)])
+        self.assertIn("DPU 2 still on: sent the pause again", "\n".join(server.state["log"]))
+        b2["enabled"] = 0
+        server.tick(at(1, 2 * server.RESEND_S // 60))          # taken now: nothing more to send
+        self.assertEqual(self.dpu2.call_count, 2)
 
     def test_balancing_keeps_dpus_within_ten_percent(self):
         server.cfg.update(margin_min=30, bal_mode="auto")       # no grid charge at 1 AM

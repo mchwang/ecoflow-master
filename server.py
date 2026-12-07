@@ -423,11 +423,12 @@ def run_hold(s, hold, why, leader, now, floor=None):
 
 
 def set_dpu(n, enabled):
-    params = {f"ch{n}EnableSet": 1 if enabled else 0}
+    # the panel takes 1 = on, 2 = off (0 is ignored) but reports an off DPU as 0 (tested on the panel 2026-12-04)
+    params = {f"ch{n}EnableSet": 1 if enabled else 2}
     if DEMO:
         for b in demo["batteries"]:
             if b["n"] == n:
-                b["enabled"] = params[f"ch{n}EnableSet"]
+                b["enabled"] = 1 if enabled else 0
     else:
         api.set_shp2(SN, params)
     reread_soon()
@@ -464,6 +465,7 @@ def run_balance(s, c, now, hourly, leader, dpu1_profile):
                 cfg["bal_paused"] = hold
                 save_cfg()
             log(why)
+            state["dpuSet"] = now
         else:
             act = f"pause DPU {hold}" if hold else f"resume DPU {cfg['bal_paused']}"
             msg = f"[{'standby' if cfg['bal_mode'] == 'auto' else 'dry-run'}] would {act}"
@@ -472,6 +474,12 @@ def run_balance(s, c, now, hourly, leader, dpu1_profile):
             state["lastBal"] = msg
     else:
         state["lastBal"] = None
+        last = state.get("dpuSet")
+        if (hold and bats[hold]["enabled"] and cfg["bal_mode"] == "auto" and leader
+                and (last is None or (now - last).total_seconds() >= RESEND_S)):
+            set_dpu(hold, False)
+            log(f"DPU {hold} still on: sent the pause again")
+            state["dpuSet"] = now
     return {"hold": hold, "held": cfg["bal_paused"], "mode": cfg["bal_mode"], "why": why}
 
 
