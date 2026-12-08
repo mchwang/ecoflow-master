@@ -233,18 +233,30 @@ def load_profile(now, min_n=20):
     return {h: a[0] / a[1] for h, a in acc.items() if a[1] >= min_n}
 
 
-def simulate_held(now, until, s, hourly, p1, p2, profile, fallback_kw, cap, floor, max_soc):
-    """simulate() for a held battery (house on grid, no load on it). Each DPU charges only from its own panels
-    (2026-12-07: DPU 1 at 90% had 0.9 kWh of room for 1.9 kWh of its sun, DPU 2 1.1 kWh for 0.1 kWh; pooled, no waste),
-    so with learned per-DPU profiles each fills on its own; hours a DPU hasn't learned get its share of fallback_kw.
-    soc is the capacity-weighted level of the enabled DPUs, the ones the panel's own level counts."""
+def simulate_held(now, until, s, hourly, p1, p2, profile, fallback_kw, cap, floor, max_soc, after=None):
+    """simulate() for a held battery (house on grid, no load on it). Each DPU charges only from its own panels,
+    paused or not (2026-12-07: DPU 1 at 90% had 0.9 kWh of room for 1.9 kWh of its sun, DPU 2 1.1 kWh for 0.1 kWh;
+    pooled, no waste), so with learned per-DPU profiles each fills on its own; hours a DPU hasn't learned get its
+    share of fallback_kw. soc is the capacity-weighted level of the enabled DPUs, the ones the panel's own level counts.
+    after: (time, load_by_hour, load_now): the hold ends then and the enabled DPUs run the house, each its capacity share."""
+    def run(soc, kw, fb, cap_b, share):
+        end = min(until, after[0]) if after else until
+        r = simulate(now, end, soc, hourly, kw, fb, {}, 0, cap_b, floor, max_soc)
+        if end == until:
+            return r
+        loads, load_now = after[1], after[2]
+        r2 = simulate(end, until, r["soc"], hourly, kw, fb, {h: w * share for h, w in loads.items()}, load_now * share,
+                      cap_b, floor, max_soc)
+        return {"soc": r2["soc"], **{k: r[k] + r2[k] for k in ("solar_wh", "home_wh", "wasted_wh")}}
+
     bats, own, total = s["batteries"], {1: p1, 2: p2}, sum(profile.values())
     if not (total > 0 and bats and all(b["n"] in own and b["fullCapWh"] for b in bats)):
-        return simulate(now, until, s["soc"], hourly, profile, fallback_kw, {}, 0, cap, floor, max_soc)
-    runs = [(b, simulate(now, until, b["soc"], hourly, own[b["n"]],
-                         fallback_kw * sum(own[b["n"]].get(h, 0) for h in profile) / total,
-                         {}, 0, b["fullCapWh"], floor, max_soc)) for b in bats]
-    counted = [(b, r) for b, r in runs if b["enabled"]] or runs
+        return run(s["soc"], profile, fallback_kw, cap, 1)
+    on = [b for b in bats if b["enabled"]] or bats
+    on_wh = sum(b["fullCapWh"] for b in on)
+    runs = [(b, run(b["soc"], own[b["n"]], fallback_kw * sum(own[b["n"]].get(h, 0) for h in profile) / total,
+                    b["fullCapWh"], b["fullCapWh"] / on_wh if b in on else 0)) for b in bats]
+    counted = [(b, r) for b, r in runs if b in on]
     return {"soc": sum(b["fullCapWh"] * r["soc"] for b, r in counted) / sum(b["fullCapWh"] for b, _ in counted),
             **{k: sum(r[k] for _, r in runs) for k in ("solar_wh", "home_wh", "wasted_wh")}}
 
@@ -730,10 +742,20 @@ def tick(now=None):
         period, season, price = tou_period(now)
         held = (s, hourly, p1, p2, profile, fallback_kw, c["capacity_wh"], floor, c["max_soc"])
         held_sim = simulate_held(now, deadline, *held)
-        held_waste = held_sim["wasted_wh"]
-        if not c["open"]:  # off-peak outside the cheap window (SDG&E weekdays 10 AM-2 PM): look to the end of these hours
-            held_waste = simulate_held(now, offpeak_end(now), *held)["wasted_wh"]
-        hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, s.get("smartBackupMode") == TOU)
+        # Waste over the whole day, not only until the hold ends: a battery held full by 3 PM loses the afternoon's
+        # sun (2026-12-05..07: ~2 kWh a sunny day from a 53-59% start), so the house uses it off-peak to make room.
+        # Off-peak outside the cheap window (SDG&E weekdays 10 AM-2 PM), the hold ends with these hours.
+        hold_end = deadline if c["open"] else offpeak_end(now)
+        day_end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        day = (now, max(day_end, hold_end))
+        held_waste = simulate_held(*day, *held, after=(hold_end, loads, load_now))["wasted_wh"]
+        # re-hold only with 3% to spare (~0.5 kWh of DPU 1), so a small forecast change doesn't flip the hold
+        margin_waste = simulate_held(*day, *held[:-1], c["max_soc"] - 3, after=(hold_end, loads, load_now))["wasted_wh"]
+        # the forecast can miss the sun: a held DPU already full in daylight is wasting it now
+        daylight = bool(w) and w["sunrise"] <= f"{now:%H:%M}" < w["sunset"]  # not the forecast: it's what can be wrong
+        full_in_sun = daylight and any(x["enabled"] and x["soc"] >= c["max_soc"] - 1 for x in s["batteries"])
+        hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, s.get("smartBackupMode") == TOU,
+                                      margin_waste / 1000, full_in_sun)
         held_now = hold and cfg["hold_mode"] == "auto"  # only plan on a hold we actually send
         sim = held_sim if held_now else simulate(now, deadline, s["soc"], *model)  # held: house on grid until the deadline
         c["load_hours"] = len(loads)
