@@ -1,11 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.5.5 — 2026-12-07
 
 ### Battery hold
 - The battery is released off-peak when holding it would waste solar at any time today, not only before 3 PM. A battery held full by 3 PM lost the afternoon's sun (2026-12-05 to 12-07: about 2 kWh a sunny day from a 53–59% start). Now the house runs from the battery overnight until the sun can refill it, then the hold resumes. After 3 PM the estimate puts the house load on the DPUs that are switched on.
 - Any forecast overflow releases the hold. Before, up to 0.2 kWh was let go to waste. Once released, the hold comes back only when there is 3% to spare, so it doesn't flip back and forth.
 - A DPU that is full in daylight releases the hold even when the forecast saw no sun.
+
+### Day report
+- The house is counted as drawing from the grid first, then solar, as the panel does. Before, solar was counted first, so grid power that charged the battery looked like it ran the house. Real grid charging is about 2.4 kWh/day, not ~7.5.
+- The report shows the battery level at midnight, when the cheap hours start.
 
 ## 0.5.4 — 2026-12-07
 
