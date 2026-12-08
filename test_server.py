@@ -298,6 +298,31 @@ class Commands(Base):
             server.tick(at(13, 1))
         self.assertEqual(server.state["decision"]["projectedSoc"], 95.0)
 
+    def afternoon_sun_at_1am(self, soc):
+        # 10 kWh of sun from 3 to 5 PM only, after the deadline; the house takes ~1 kWh of it. Nothing overflows by 3 PM.
+        server.cfg.update(capacity_wh=20000, pv_kw=5.0, pv_pr=1.0, lat=1.0)
+        server.fetch()[0].update(soc=soc, maxChargeSoc=95, loadWatt=500, smartBackupMode=server.TOU)
+        sun = {"hourly": [(at(16), 1000, 0), (at(17), 1000, 0)], "sunrise": "06:38", "sunset": "17:04"}
+        with mock.patch.object(server, "get_weather", return_value=sun):
+            server.tick(at(1))
+        return server.state["decision"]["battery"]
+
+    def test_releases_off_peak_when_the_afternoon_sun_would_overflow(self):  # 2026-12-05..07: ~2 kWh lost each sunny day
+        bat = self.afternoon_sun_at_1am(80)                     # 16 kWh in, 3 kWh of room for 9 kWh of spare sun
+        self.assertFalse(bat["hold"])
+        self.assertIn("waste ~6.0 kWh", bat["why"])
+
+    def test_holds_off_peak_when_the_afternoon_sun_fits(self):
+        self.assertTrue(self.afternoon_sun_at_1am(30)["hold"])  # 13 kWh of room: all 9 kWh fit
+
+    def test_held_simulation_runs_the_house_from_the_enabled_dpus_after_the_hold(self):
+        s = {"soc": 50, "batteries": [{"n": 1, "soc": 50, "fullCapWh": 10000, "enabled": 1},
+                                      {"n": 2, "soc": 50, "fullCapWh": 10000, "enabled": 0}]}  # DPU 2 paused
+        r = server.simulate_held(at(9), at(12), s, [], {9: 0.5}, {9: 0.5}, {9: 1.0}, 0.0, 20000, 20, 95,  # no sun
+                                 after=(at(10), {}, 1000))
+        self.assertAlmostEqual(r["home_wh"], 2000)              # 10 AM-noon at 1 kW, none before
+        self.assertAlmostEqual(r["soc"], 30)                    # all of it from DPU 1: 5 kWh - 2 kWh of 10 kWh
+
     def test_unlearned_hours_split_the_system_estimate_between_dpus(self):
         s = {"soc": 50, "batteries": [{"n": 1, "soc": 50, "fullCapWh": 10000, "enabled": 1},
                                       {"n": 2, "soc": 50, "fullCapWh": 10000, "enabled": 1}]}
