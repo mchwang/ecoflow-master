@@ -278,7 +278,7 @@ class Commands(Base):
                 mock.patch.object(server, "dpu_profiles", return_value=({13: 2.5, 14: 2.5}, {13: 0.25, 14: 0.25})):
             server.tick(at(13))
         self.assertEqual(self.modes(), [server.SELF_POWERED])
-        self.assertIn("waste ~1.0 kWh", server.state["decision"]["battery"]["why"])
+        self.assertIn("waste ~1.02 kWh", server.state["decision"]["battery"]["why"])
 
     def test_dashboard_shows_the_per_dpu_level_of_a_hold(self):
         # DPU 1: 500 Wh of room for 400 Wh of its sun -> 94%; DPU 2 50% -> 51%. Held: nothing overflows.
@@ -298,10 +298,10 @@ class Commands(Base):
             server.tick(at(13, 1))
         self.assertAlmostEqual(server.state["decision"]["projectedSoc"], 94, delta=0.1)  # a minute less sun
 
-    def afternoon_sun_at_1am(self, soc):
+    def afternoon_sun_at_1am(self, soc, mode=server.TOU):
         # 10 kWh of sun from 3 to 5 PM only, after the deadline; the house takes ~1 kWh of it. Nothing overflows by 3 PM.
         server.cfg.update(capacity_wh=20000, pv_kw=5.0, pv_pr=1.0, lat=1.0)
-        server.fetch()[0].update(soc=soc, maxChargeSoc=95, loadWatt=500, smartBackupMode=server.TOU)
+        server.fetch()[0].update(soc=soc, maxChargeSoc=95, loadWatt=500, smartBackupMode=mode)
         sun = {"hourly": [(at(16), 1000, 0), (at(17), 1000, 0)], "sunrise": "06:38", "sunset": "17:04"}
         with mock.patch.object(server, "get_weather", return_value=sun):
             server.tick(at(1))
@@ -310,19 +310,24 @@ class Commands(Base):
     def test_releases_off_peak_when_the_afternoon_sun_would_overflow(self):  # 2026-12-05..07: ~2 kWh lost each sunny day
         bat = self.afternoon_sun_at_1am(80)                     # 16 kWh in, 3 kWh of room for 9 kWh of spare sun
         self.assertFalse(bat["hold"])
-        self.assertIn("waste ~6.0 kWh", bat["why"])
+        self.assertIn("waste ~6.00 kWh", bat["why"])
 
     def test_releases_when_a_dpu_is_full_in_sun_the_forecast_missed(self):
         server.cfg.update(lat=1.0)
         s = server.fetch()[0]
         s.update(maxChargeSoc=95, smartBackupMode=server.TOU)
         s["batteries"][0]["soc"] = 94                           # DPU 1 at the max (less 1%) in daylight
-        sun = {"hourly": [(at(11), 600, 0)], "sunrise": "06:38", "sunset": "17:04"}  # forecast: sun this hour only
+        sun = {"hourly": [(at(11), 0, 0)], "sunrise": "06:38", "sunset": "17:04"}  # forecast: no sun, yet it's daylight
         with mock.patch.object(server, "get_weather", return_value=sun), \
                 mock.patch.object(server, "simulate_held", return_value={"soc": 94, "solar_wh": 0, "home_wh": 0, "wasted_wh": 0}):
             server.tick(at(10, 30))
         self.assertEqual(self.modes(), [server.SELF_POWERED])
         self.assertIn("full while the sun is up", server.state["decision"]["battery"]["why"])
+
+    def test_stays_released_until_there_is_room_to_spare(self):
+        # 49% + 45% of spare sun = 94%: it fits under 95%, but not under 92% (the 3% margin to hold again)
+        self.assertFalse(self.afternoon_sun_at_1am(49, server.SELF_POWERED)["hold"])
+        self.assertTrue(self.afternoon_sun_at_1am(49)["hold"])    # already held: a tight fit stays held
 
     def test_holds_off_peak_when_the_afternoon_sun_fits(self):
         self.assertTrue(self.afternoon_sun_at_1am(30)["hold"])  # 13 kWh of room: all 9 kWh fit

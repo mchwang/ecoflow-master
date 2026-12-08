@@ -444,7 +444,7 @@ def hold_battery(period, grid_online, waste_if_held_kwh, held, waste_with_margin
     if full_in_sun:
         return False, "a battery is full while the sun is up, so the house uses the battery to make room"
     if waste_if_held_kwh > 0.01:
-        return False, f"holding would waste ~{waste_if_held_kwh:.1f} kWh of solar, so the house uses the battery to make room"
+        return False, f"holding would waste ~{waste_if_held_kwh:.2f} kWh of solar, so the house uses the battery to make room"
     if held or waste_with_margin_kwh <= 0.01:
         return True, "off-peak: house on cheap grid power, battery saved for the expensive hours"
     return False, "making room for today's solar: the battery keeps running the house"

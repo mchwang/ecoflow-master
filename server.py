@@ -752,7 +752,8 @@ def tick(now=None):
         # re-hold only with 3% to spare (~0.5 kWh of DPU 1), so a small forecast change doesn't flip the hold
         margin_waste = simulate_held(*day, *held[:-1], c["max_soc"] - 3, after=(hold_end, loads, load_now))["wasted_wh"]
         # the forecast can miss the sun: a held DPU already full in daylight is wasting it now
-        full_in_sun = ghi_now > 50 and any(x["enabled"] and x["soc"] >= c["max_soc"] - 1 for x in s["batteries"])
+        daylight = bool(w) and w["sunrise"] <= f"{now:%H:%M}" < w["sunset"]  # not the forecast: it's what can be wrong
+        full_in_sun = daylight and any(x["enabled"] and x["soc"] >= c["max_soc"] - 1 for x in s["batteries"])
         hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, s.get("smartBackupMode") == TOU,
                                       margin_waste / 1000, full_in_sun)
         held_now = hold and cfg["hold_mode"] == "auto"  # only plan on a hold we actually send
