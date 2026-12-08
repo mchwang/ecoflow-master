@@ -747,8 +747,14 @@ def tick(now=None):
         # Off-peak outside the cheap window (SDG&E weekdays 10 AM-2 PM), the hold ends with these hours.
         hold_end = deadline if c["open"] else offpeak_end(now)
         day_end = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-        held_waste = simulate_held(now, max(day_end, hold_end), *held, after=(hold_end, loads, load_now))["wasted_wh"]
-        hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, s.get("smartBackupMode") == TOU)
+        day = (now, max(day_end, hold_end))
+        held_waste = simulate_held(*day, *held, after=(hold_end, loads, load_now))["wasted_wh"]
+        # re-hold only with 3% to spare (~0.5 kWh of DPU 1), so a small forecast change doesn't flip the hold
+        margin_waste = simulate_held(*day, *held[:-1], c["max_soc"] - 3, after=(hold_end, loads, load_now))["wasted_wh"]
+        # the forecast can miss the sun: a held DPU already full in daylight is wasting it now
+        full_in_sun = ghi_now > 50 and any(x["enabled"] and x["soc"] >= c["max_soc"] - 1 for x in s["batteries"])
+        hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, s.get("smartBackupMode") == TOU,
+                                      margin_waste / 1000, full_in_sun)
         held_now = hold and cfg["hold_mode"] == "auto"  # only plan on a hold we actually send
         sim = held_sim if held_now else simulate(now, deadline, s["soc"], *model)  # held: house on grid until the deadline
         c["load_hours"] = len(loads)

@@ -262,13 +262,15 @@ class Simulate(unittest.TestCase):
 
 class HoldBattery(unittest.TestCase):
     def test_rules(self):
-        h = lambda period="off-peak", grid=True, waste=0.0, held=False: hold_battery(period, grid, waste, held)[0]
+        h = lambda period="off-peak", grid=True, waste=0.0, held=False, margin=0.0, full=False: \
+            hold_battery(period, grid, waste, held, margin, full)[0]
         self.assertTrue(h())                                   # off-peak: house on cheap grid, battery saved for 3 PM
         self.assertFalse(h("part-peak")); self.assertFalse(h("peak"))   # expensive hours: battery runs the house
         self.assertFalse(h(grid=False, held=True))             # outage: battery free for backup
-        self.assertFalse(h(waste=0.5, held=True))              # holding would waste solar: use the battery to make room
-        self.assertTrue(h(waste=0.1, held=True))               # small overflow: stay held (no flapping)
-        self.assertFalse(h(waste=0.1, held=False))             # ...and stay released
+        self.assertFalse(h(waste=0.1, held=True))              # any overflow: use the battery to make room
+        self.assertFalse(h(margin=0.3))                        # released: stays released until there's room to spare
+        self.assertTrue(h(margin=0.3, held=True))              # held with no overflow: a tight fit stays held
+        self.assertFalse(h(held=True, full=True))              # full in the sun though the forecast saw none
         self.assertIn("solar", hold_battery("off-peak", True, 0.5, False)[1])
 
 
