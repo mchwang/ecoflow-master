@@ -756,6 +756,8 @@ def tick(now=None):
         full_in_sun = daylight and any(x["enabled"] and x["soc"] >= c["max_soc"] - 1 for x in s["batteries"])
         hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, s.get("smartBackupMode") == TOU,
                                       margin_waste / 1000, full_in_sun)
+        if hold and state.get("touCharged") == now.date():
+            hold, hold_why = False, "the panel's TOU schedule grid-charged the battery today, so it isn't held in TOU mode again until tomorrow"
         held_now = hold and cfg["hold_mode"] == "auto"  # only plan on a hold we actually send
         sim = held_sim if held_now else simulate(now, deadline, s["soc"], *model)  # held: house on grid until the deadline
         c["load_hours"] = len(loads)
@@ -794,6 +796,10 @@ def tick(now=None):
             state["lastWould"] = None
         # Safety first: a failing write below (reserve, wind, DPU pause) must not skip the OFF resend.
         note_grid_charge(s, now, cfg["charging_by_us"], leader, floor)
+        # 2026-12-08: TOU mode follows the app's own schedule, which grid-charged both DPUs at 4 kW during a hold
+        if hold and s.get("smartBackupMode") == TOU and state.get("unplannedCharge"):
+            state["touCharged"] = now.date()
+            hold, hold_why = False, "the panel's TOU schedule is charging the battery from the grid"
         resend_off(s, now, leader)
         run_hold(s, hold, hold_why, leader, now, floor)
         run_wind(s, floor, wind, now, leader, w is not None or (cfg["lat"], cfg["lon"]) == (0, 0))  # no location: rule off

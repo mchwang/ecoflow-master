@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.6 — 2026-12-09
+
+### Battery hold
+- A grid charge started by the panel during a hold releases the hold for the rest of the day. In TOU mode the panel follows the schedule set in the EcoFlow app, which grid-charged both DPUs at 4 kW each during a hold (2026-12-08, 2 PM). The hold comes back the next day.
+
 ## 0.5.5 — 2026-12-07
 
 ### Battery hold

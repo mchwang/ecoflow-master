@@ -39,7 +39,7 @@ class Base(unittest.TestCase):
         self.addCleanup(server.db.conn.close)
         server.cfg.clear()
         server.cfg.update(server.DEFAULTS, mode="auto", hold_mode="auto", margin_min=900)  # big margin: charge window open all morning
-        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet", "modeSet", "dpuSet"):
+        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet", "modeSet", "dpuSet", "touCharged"):
             server.state.pop(k, None)
         server.state["status"] = None
         server.state["log"].clear()                            # log lines from one test mustn't count in the next
@@ -376,6 +376,21 @@ class Commands(Base):
             s.update(gridWatt=4900)                             # 4 kW beyond the house: the panel grid-charging
             server.tick(at(11, 1))
         self.assertEqual(len(self.warned()), 1); self.assertIn("4000 W", self.warned()[0])
+
+    def test_a_tou_grid_charge_releases_the_hold_for_the_day(self):  # 2026-12-08: 8 kW into the battery at 2 PM
+        server.cfg.update(margin_min=30)                       # no planned grid charge
+        server.tick(at(6))
+        self.assertEqual(self.modes(), [server.TOU])
+        s = server.fetch()[0]
+        s.update(loadWatt=500, gridWatt=8500, solarWatt=0)      # the panel's TOU schedule charging from the grid
+        server.tick(at(6, 1))
+        self.assertEqual(self.modes(), [server.TOU, server.SELF_POWERED])
+        self.assertTrue(any("TOU schedule is charging" in l for l in server.state["log"]))
+        s.update(gridWatt=0)                                    # Self-powered: the charge stopped
+        server.tick(at(6, 30))
+        self.assertEqual(self.modes(), [server.TOU, server.SELF_POWERED])  # not held in TOU again today
+        server.tick(at(6, day=9))
+        self.assertEqual(self.modes()[-1], server.TOU)          # held again the next day
 
     def test_weekend_morning_uses_the_weekend_window(self):
         server.planner.PLAN = server.planner.load_plan(SDGE)
