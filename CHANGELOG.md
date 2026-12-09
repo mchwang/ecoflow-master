@@ -5,6 +5,12 @@
 ### Battery hold
 - A grid charge started by the panel during a hold releases the hold for the rest of the day. In TOU mode the panel follows the schedule set in the EcoFlow app, which grid-charged both DPUs at 4 kW each during a hold (2026-12-08, 2 PM). The hold comes back the next day.
 
+### Grid charge warning
+- Only grid power beyond the house counts as charging the battery, in Self-powered mode too: the panel runs the house from the grid first and sends solar to the battery. The house on grid with the battery at its reserve read as a grid charge and reset the solar reserve every 15 minutes (2026-12-09).
+
+### Wind
+- Warns when the panel's backup reserve is still up 15 minutes after the wind passed. It stayed at 50%, which put the house on grid at 50% (2026-12-09). The panel can ignore the write that sets it back, so the warning says to set it in the EcoFlow app.
+
 ## 0.5.5 — 2026-12-07
 
 ### Battery hold

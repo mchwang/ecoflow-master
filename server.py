@@ -548,15 +548,10 @@ SOLAR_RESET_S = 900  # the panel may report only every 15 min: don't resend befo
 def note_grid_charge(s, now, ours, leader=False, floor=None):
     """Warn when the battery charges from the grid without our force charge (2026-11-09: the panel topped
     up to its own 95% solar reserve after we turned force charge off, and the afternoon sun was wasted).
-    Grid into battery = grid draw beyond what the house needs after solar; >500 W starts, <100 W ends.
-    In TOU mode the panel keeps the house on grid and sends solar to the battery, so only grid beyond the house counts
-    (2026-12-07: a hold read as a grid charge and reset the solar reserve every 15 min). For 15 min after we send a
-    mode it wins over the reported one (the panel may report the old mode that long); after that the panel's report
-    does, since the user or another copy may have changed the mode since."""
-    last = state.get("modeSet")
-    mode = last[1] if last and (now - last[0]).total_seconds() < SOLAR_RESET_S else s.get("smartBackupMode")
-    solar_to_house = 0 if mode == TOU else (s["solarWatt"] or 0)
-    into = (s["gridWatt"] or 0) - max(0, (s["loadWatt"] or 0) - solar_to_house)
+    Grid into battery = grid draw beyond the house; >500 W starts, <100 W ends. The panel runs the house from the
+    grid first and sends solar to the battery in either mode, so grid covering the house isn't a charge
+    (2026-12-07 in TOU and 2026-12-09 in Self-powered: read as one, it reset the solar reserve every 15 min)."""
+    into = (s["gridWatt"] or 0) - (s["loadWatt"] or 0)
     was, floor = state.get("unplannedCharge"), cfg["outage_reserve_soc"] if floor is None else floor
     on = not ours and bool(s["gridOnline"]) and (into > 500 or (was is not None and into >= 100))
     # While wind holds the reserves up, the panel grid-charging to the wind reserve is the plan, not a fault.
@@ -622,6 +617,15 @@ def run_wind(s, floor, wind, now, leader, known):
         cfg["wind_held"] = False
         save_cfg()
         log(f"Wind has passed: set the panel's backup and solar reserves back to {floor:.0f}%")
+        state["windBack"] = now
+    back = state.get("windBack")
+    # 2026-12-09: the backup reserve stayed at 50% after a windstorm; the panel can ignore the write setting it back
+    if back and not wind and (now - back).total_seconds() >= SOLAR_RESET_S:
+        state["windBack"] = None
+        br = s.get("backupReserveSoc") or 0
+        if br > floor:
+            log(f"Warning: the panel's backup reserve is still {br:.0f}% after the wind passed (we set it back to "
+                f"{floor:.0f}%), so the house goes on grid there. Set it to {floor:.0f}% in the EcoFlow app")
 
 
 def manual_force(on, now=None):
