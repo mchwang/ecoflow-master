@@ -39,7 +39,7 @@ class Base(unittest.TestCase):
         self.addCleanup(server.db.conn.close)
         server.cfg.clear()
         server.cfg.update(server.DEFAULTS, mode="auto", hold_mode="auto", margin_min=900)  # big margin: charge window open all morning
-        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet", "modeSet", "dpuSet", "touCharged"):
+        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet", "modeSet", "dpuSet", "touCharged", "windBack"):
             server.state.pop(k, None)
         server.state["status"] = None
         server.state["log"].clear()                            # log lines from one test mustn't count in the next
@@ -173,10 +173,10 @@ class Commands(Base):
         s.update(loadWatt=700, solarWatt=1500, gridWatt=0, soc=52, solarReserveSoc=95)
         server.tick(at(13))
         self.assertEqual(self.warned(), [])                           # solar covers the house, no grid
-        s.update(gridWatt=4000)                                  # 4 kW from grid, house needs none of it
+        s.update(gridWatt=4700)                                  # 4 kW from grid beyond the 700 W house
         server.tick(at(13, 9)); server.tick(at(13, 10))
         self.assertEqual(len(self.warned()), 1); self.assertIn("4000 W", self.warned()[0]); self.assertIn("solar reserve 95%", self.warned()[0])
-        s.update(gridWatt=300)                                   # tapering: still charging, no new line
+        s.update(gridWatt=1000)                                  # tapering (300 W beyond the house): no new line
         server.tick(at(14))
         self.assertEqual(len(self.warned()), 1)
         s.update(gridWatt=0, soc=96)
@@ -650,6 +650,29 @@ class Commands(Base):
             server.tick(at(3))
         self.assertEqual((server.demo["backupReserveSoc"], server.demo["solarReserveSoc"]), (20, 20))
         self.assertFalse(server.cfg["wind_held"])
+
+    def test_grid_running_the_house_in_self_powered_is_not_a_grid_charge(self):  # 2026-12-09: battery at its reserve
+        s = {"gridWatt": 770, "loadWatt": 770, "solarWatt": 2100, "gridOnline": 1, "soc": 63, "solarReserveSoc": 95,
+             "smartBackupMode": server.SELF_POWERED}
+        with mock.patch.object(server, "set_solar_reserve") as sr:
+            server.note_grid_charge(s, at(11), False, True, 20)
+        self.assertEqual(self.warned(), [])
+        sr.assert_not_called()
+
+    def test_warns_when_the_backup_reserve_stays_up_after_the_wind(self):  # 2026-12-09: left at 50%
+        server.cfg.update(margin_min=30, hold_mode="dry-run", lat=1.0)
+        server.fetch()
+        windy = {"hourly": [], "sunrise": "06:38", "sunset": "17:04", "gusts": [(at(5), 40)]}
+        with mock.patch.object(server, "get_weather", return_value=windy):
+            server.tick(at(1))
+        calm = {**windy, "gusts": [(at(5), 5)]}
+        with mock.patch.object(server, "get_weather", return_value=calm), mock.patch.object(server, "set_reserve"):
+            server.tick(at(2))                                 # set back, but the panel ignores it: still 50%
+            server.tick(at(2, 14))
+            self.assertFalse(any("still 50%" in l for l in server.state["log"]))  # it may not have reported yet
+            server.tick(at(2, 15))
+            server.tick(at(2, 30))
+        self.assertEqual(sum("backup reserve is still 50%" in l for l in server.state["log"]), 1)
 
     def test_grid_charge_to_the_wind_reserve_is_not_a_warning(self):
         server.cfg.update(wind_held=True)
