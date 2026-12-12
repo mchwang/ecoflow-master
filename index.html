@@ -198,10 +198,15 @@
 
   details > summary { cursor:pointer; min-height:44px; display:flex; align-items:center; gap:8px; font-weight:600; }
   form { display:grid; gap:14px; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); align-items:stretch; margin-top:16px; animation:rise .3s both; }
-  #cfg-dlg { width:min(1000px, calc(100% - 32px)); max-height:calc(100dvh - 32px); padding:20px 20px 0; overflow:auto;
+  #cfg-dlg, #ch-dlg { width:min(1000px, calc(100% - 32px)); max-height:calc(100dvh - 32px); padding:20px 20px 0; overflow:auto;
     background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:16px; }
-  #cfg-dlg::backdrop { background:rgba(2,6,14,.6); backdrop-filter:blur(3px); }
-  #cfg-dlg h2 { display:flex; align-items:center; gap:8px; margin:0; font-size:18px; }
+  #ch-dlg { padding-bottom:16px; }
+  #ch-dlg .hr { height:320px; margin-top:16px; }
+  #ch-dlg .row { justify-content:space-between; margin-top:12px; }
+  .hr .col i.gap { background:none; box-shadow:none; }
+  .hrblock[role=button] { cursor:zoom-in; border-radius:8px; } .hrblock[role=button]:hover .hrhead { color:var(--fg); }
+  #cfg-dlg::backdrop, #ch-dlg::backdrop { background:rgba(2,6,14,.6); backdrop-filter:blur(3px); }
+  #cfg-dlg h2, #ch-dlg h2 { display:flex; align-items:center; gap:8px; margin:0; font-size:18px; }
   #cfg-dlg .form-foot { position:sticky; bottom:0; padding-block:12px 16px; background:var(--bg); }  /* Save stays reachable on a phone */
   label.field { display:flex; flex-direction:column; gap:4px; font-size:14px; font-weight:500; }
   label.field > :is(input, select, textarea) { margin-top:auto; }
@@ -455,12 +460,12 @@
         <input type="date" id="day-pick" aria-label="Day to show" onchange="pickDay(this.value)">
         <button class="ghost" id="day-next" aria-label="Next day" onclick="stepDay(1)">›</button><button id="day-today" onclick="pickDay(null)">Today</button></div></div>
     <div class="hrgrid">
-      <div class="hrblock" style="--c:var(--solar)"><div class="hrhead"><svg class="ic"><use href="#i-sun"/></svg>Solar generated <b class="num" id="td-solar">–</b></div><div class="hr" id="hr0" role="img"></div></div>
-      <div class="hrblock" style="--c:var(--home)"><div class="hrhead"><svg class="ic"><use href="#i-home"/></svg>Home used <b class="num" id="td-home">–</b></div><div class="hr" id="hr1" role="img"></div></div>
-      <div class="hrblock" style="--c:var(--grid)"><div class="hrhead"><svg class="ic"><use href="#i-plug"/></svg>From grid <b class="num" id="td-grid">–</b></div><div class="hr" id="hr2" role="img"></div></div>
-      <div class="hrblock" style="--c:var(--batt)"><div class="hrhead"><svg class="ic"><use href="#i-battery"/></svg>Battery level <b class="num" id="td-soc">–</b></div><div class="hr soc" id="hr-soc" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--solar)" role="button" tabindex="0" aria-haspopup="dialog" onclick="openChart(0)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(0)}"><div class="hrhead"><svg class="ic"><use href="#i-sun"/></svg>Solar generated <b class="num" id="td-solar">–</b></div><div class="hr" id="hr0" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--home)" role="button" tabindex="0" aria-haspopup="dialog" onclick="openChart(1)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(1)}"><div class="hrhead"><svg class="ic"><use href="#i-home"/></svg>Home used <b class="num" id="td-home">–</b></div><div class="hr" id="hr1" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--grid)" role="button" tabindex="0" aria-haspopup="dialog" onclick="openChart(2)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(2)}"><div class="hrhead"><svg class="ic"><use href="#i-plug"/></svg>From grid <b class="num" id="td-grid">–</b></div><div class="hr" id="hr2" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--batt)" role="button" tabindex="0" aria-haspopup="dialog" onclick="openChart(3)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(3)}"><div class="hrhead"><svg class="ic"><use href="#i-battery"/></svg>Battery level <b class="num" id="td-soc">–</b></div><div class="hr soc" id="hr-soc" role="img"></div></div>
     </div>
-    <p class="caption">kWh per hour, from the readings taken every minute. Hover or tap a bar for that hour's details; each chart has its own scale. Battery level is the charge at each reading, 0–100%.</p>
+    <p class="caption">kWh per hour, from the readings taken every minute. Hover a bar for that hour's details; click or tap a chart to enlarge it and see past days, weeks and months; each chart has its own scale. Battery level is the charge at each reading, 0–100%.</p>
     <h3 class="subh">Energy flow</h3>
     <div class="fc-wrap"><svg id="sankey" class="sankey" role="img"></svg></div>
     <p class="caption">Where the day's energy came from (left) and went (right). Grid power is split by rate period with what it cost.</p>
@@ -470,6 +475,18 @@
     <h3 class="subh">Savings</h3>
     <div class="facts" id="sv-day"></div>
   </section>
+
+  <dialog id="ch-dlg" aria-labelledby="ch-h">
+    <h2 id="ch-h"></h2>
+    <div class="row"><div class="seg" id="ch-mode">
+      <label><input type="radio" name="ch-mode" value="day" onchange="chartMode(this.value)"><span>Day</span></label>
+      <label><input type="radio" name="ch-mode" value="week" onchange="chartMode(this.value)"><span>Week</span></label>
+      <label><input type="radio" name="ch-mode" value="month" onchange="chartMode(this.value)"><span>Month</span></label></div>
+      <div class="daynav"><button class="ghost" id="ch-prev" aria-label="Previous" onclick="chartStep(-1)">‹</button><b id="ch-when" aria-live="polite"></b>
+        <button class="ghost" id="ch-next" aria-label="Next" onclick="chartStep(1)">›</button><button class="ghost" onclick="$('ch-dlg').close()">Close</button></div></div>
+    <div class="hr" id="ch-chart" role="img"></div>
+    <p class="caption" id="ch-cap" style="margin-top:26px"></p>
+  </dialog>
 
   <section class="card"><h2><svg class="ic sm"><use href="#i-list"/></svg>Circuits</h2><ul class="circuits" id="circuits"></ul></section>
   <section class="card"><h2><svg class="ic sm"><use href="#i-activity"/></svg>Activity</h2><ul class="log" id="log"></ul></section>
@@ -769,11 +786,11 @@ function renderDay(r) {
     $('hr' + i).innerHTML = r.readings ? Array.from({ length: 24 }, (_, k) => {  // whole day, so the three charts line up
       const v = hrs[k]?.[i];
       return `<div class="col${v == null ? ' future' : ''}"${v == null ? '' : ` data-tip="${hourTip(k, hrs[k], isToday && k === hrs.length - 1)}"`}>
-        <i style="height:${Math.round((v || 0) / max * 64)}px"></i>${k % 6 ? '' : `<span class="t">${t12(k + ':00')}</span>`}</div>`;
+        <i style="height:${(v || 0) / max * 97}%"></i>${k % 6 ? '' : `<span class="t">${t12(k + ':00')}</span>`}</div>`;
     }).join('') : `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`;
     $('hr' + i).setAttribute('aria-label', `${name} kWh per hour: ` + hrs.map((h, k) => `${t12(k + ':00')} ${h[i].toFixed(2)}`).join('; '));
   });
-  drawSoc(r.soc || [], isToday);
+  drawSoc('hr-soc', r.soc || [], isToday);
   drawSankey(rep, r.readings);
   drawBalance(rep, r.readings);
   const sv = last?.savings, m = v => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2);
@@ -786,14 +803,17 @@ function renderDay(r) {
     ['Est. per year', sv?.annual != null ? m(sv.annual) : '–', sv?.annual != null ? 'from the daily average so far' : 'after a week of history'],
   ].map(([k, v, sub]) => `<div class="fact"><div><span class="label">${k}</span><b class="num">${v}</b><span class="mute" style="font-size:13px">${sub}</span></div></div>`).join('');
 }
-function drawSoc(soc, isToday) {
+function drawSoc(id, soc, isToday) {
   // x = minute of day (0-1440), y = 100 - %; the line breaks where readings stop for over 10 minutes.
   const ext = f => soc.reduce((a, p) => f(p[1], a[1]) ? p : a, soc[0]), lo = ext((a, b) => a < b), hi = ext((a, b) => a > b);
   const hm = m => t12(`${Math.floor(m / 60)}:${m % 60}`);
-  setText('td-soc', soc.length ? `${lo[1]}–${hi[1]}%` : '–');
-  if (soc.length) $('td-soc').dataset.tip = tipHtml('Battery level', [['Low', `${lo[1]}% at ${hm(lo[0])}`], ['High', `${hi[1]}% at ${hm(hi[0])}`]]);
-  else $('td-soc').removeAttribute('data-tip');  // an empty data-tip would still open an empty tooltip box
-  if (!soc.length) { $('hr-soc').innerHTML = `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`; return; }
+  if (id === 'hr-soc') {
+    setText('td-soc', soc.length ? `${lo[1]}–${hi[1]}%` : '–');
+    if (soc.length) $('td-soc').dataset.tip = tipHtml('Battery level', [['Low', `${lo[1]}% at ${hm(lo[0])}`], ['High', `${hi[1]}% at ${hm(hi[0])}`]]);
+    else $('td-soc').removeAttribute('data-tip');  // an empty data-tip would still open an empty tooltip box
+  }
+  $(id).classList.add('soc');
+  if (!soc.length) { $(id).innerHTML = `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`; return; }
   const runs = [];
   soc.forEach((p, k) => (k && p[0] - soc[k - 1][0] <= 10 ? runs.at(-1) : runs[runs.length] = []).push(p));
   const line = run => run.map(([m, v], k) => `${k ? 'L' : 'M'}${m},${100 - v}`).join('');
@@ -806,9 +826,87 @@ function drawSoc(soc, isToday) {
     const tip = h.length ? ` data-tip="${tipHtml(span(k), [['Low', Math.min(...h) + '%'], ['High', Math.max(...h) + '%'], ['End of hour', h.at(-1) + '%']])}"` : '';
     return `<div class="col"${tip}>${k % 6 ? '' : `<span class="t">${t12(k + ':00')}</span>`}</div>`;
   }).join('');
-  $('hr-soc').innerHTML = svg + cols;
-  $('hr-soc').setAttribute('aria-label', `Battery level through the day: low ${lo[1]}% at ${hm(lo[0])}, high ${hi[1]}% at ${hm(hi[0])}`);
+  $(id).innerHTML = svg + cols;
+  $(id).setAttribute('aria-label', `Battery level through the day: low ${lo[1]}% at ${hm(lo[0])}, high ${hi[1]}% at ${hm(hi[0])}`);
 }
+// ---- Enlarged chart: one metric (0 solar, 1 home, 2 grid, 3 battery) for a day, a Mon-Sun week or a calendar month ----
+const CH = [['Solar generated', 'solar'], ['Home used', 'home'], ['From grid', 'grid'], ['Battery level', 'batt']];
+let ch = { m: 0, mode: 'day', date: null }, chSeq = 0;
+const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const noon = s => new Date(s + 'T12:00:00');
+function chartSpan() {  // [first day, number of days] of the shown period
+  const d = noon(ch.date);
+  if (ch.mode === 'day') return [d, 1];
+  if (ch.mode === 'week') { d.setDate(d.getDate() - (d.getDay() + 6) % 7); return [d, 7]; }
+  d.setDate(1); return [d, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()];
+}
+function openChart(m) {
+  ch = { m, mode: ch.mode, date: dayData?.date || isoDay(new Date()) };
+  $('ch-h').innerHTML = icon(['sun', 'home', 'plug', 'battery'][m], 'ic') + CH[m][0];
+  $('ch-dlg').style.setProperty('--c', `var(--${CH[m][1]})`);
+  $('ch-dlg').append($('tip'));  // a modal sits in the top layer, above anything outside it
+  $('ch-dlg').showModal(); drawChart();
+}
+function chartMode(mode) { ch.mode = mode; drawChart(); }
+function chartStep(n) {
+  const d = noon(ch.date);
+  if (ch.mode === 'month') d.setMonth(d.getMonth() + n, 1); else d.setDate(d.getDate() + n * (ch.mode === 'week' ? 7 : 1));
+  const today = dayData?.today || isoDay(new Date());
+  ch.date = isoDay(d) > today ? today : isoDay(d); drawChart();
+}
+async function drawChart() {
+  const seq = ++chSeq, [start, n] = chartSpan(), el = $('ch-chart'), m = ch.m, first = dayData?.first;
+  for (const r of document.querySelectorAll('#ch-mode input')) r.checked = r.value === ch.mode;
+  const end = new Date(start); end.setDate(end.getDate() + n - 1);
+  const fmt = (d, o) => d.toLocaleDateString(undefined, o);
+  $('ch-when').textContent = ch.mode === 'day' ? fmt(start, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+    : ch.mode === 'week' ? `${fmt(start, { month: 'short', day: 'numeric' })} – ${fmt(end, { month: 'short', day: 'numeric', year: 'numeric' })}`
+    : fmt(start, { month: 'long', year: 'numeric' });
+  const today = dayData?.today || isoDay(new Date());
+  $('ch-next').disabled = isoDay(end) >= today; $('ch-prev').disabled = !!first && isoDay(start) <= first;
+  if (ch.mode === 'day') {
+    const r = ch.date === dayData?.date ? dayData : await fetch('/api/day?date=' + ch.date).then(r => r.json());
+    if (seq !== chSeq) return;  // a newer pick happened while this loaded
+    if (r.error) return showError(r.error);
+    const isToday = r.date === r.today, hrs = r.hourly;
+    el.classList.remove('soc');
+    if (m === 3) drawSoc('ch-chart', r.soc || [], isToday);
+    else el.innerHTML = r.readings ? (() => { const max = Math.max(0.01, ...hrs.map(h => h[m])); return Array.from({ length: 24 }, (_, k) => {
+        const v = hrs[k]?.[m];
+        return `<div class="col${v == null ? ' future' : ''}"${v == null ? '' : ` data-tip="${hourTip(k, hrs[k], isToday && k === hrs.length - 1)}"`}>
+          <i style="height:${(v || 0) / max * 97}%"></i>${k % 3 ? '' : `<span class="t">${t12(k + ':00')}</span>`}</div>`; }).join(''); })()
+      : `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`;
+    const tot = r.readings && m < 3 ? hrs.reduce((a, h) => a + h[m], 0) : null;
+    $('ch-cap').textContent = m === 3 ? 'Battery charge at each reading, 0–100%.' : `${tot == null ? '–' : tot.toFixed(1) + ' kWh'} in total · kWh per hour.`;
+    return;
+  }
+  const r = await fetch(`/api/range?start=${isoDay(start)}&days=${n}`).then(r => r.json());
+  if (seq !== chSeq) return;
+  if (r.error) return showError(r.error);
+  const days = r.days.map(d => d.readings && d.date <= r.today ? d : null), every = n > 7 ? 7 : 1;
+  const lbl = k => fmt(noon(r.days[k].date), n > 7 ? { month: 'short', day: 'numeric' } : { weekday: 'short', day: 'numeric' });
+  el.classList.remove('soc');
+  if (m === 3) {  // each day's low-to-high range; the gap below keeps the bar floating at its low
+    el.innerHTML = days.map((d, k) => `<div class="col${d ? '' : ' future'}"${d?.soc ? ` data-tip="${tipHtml(lbl(k), [['Low', d.soc[0] + '%'], ['High', d.soc[1] + '%'], ['Average', d.soc[2] + '%']])}"` : ''}>
+      ${d?.soc ? `<i style="height:${Math.max(1, d.soc[1] - d.soc[0]) * .97}%"></i><i class="gap" style="height:${d.soc[0] * .97}%"></i>` : '<i></i>'}
+      ${k % every ? '' : `<span class="t">${lbl(k)}</span>`}</div>`).join('');
+    $('ch-cap').textContent = 'Each bar runs from the day\'s lowest to highest battery level, 0–100%. Hover a bar for its average.';
+  } else {
+    const max = Math.max(0.01, ...days.map(d => d ? d.kwh[m] : 0)), tot = days.reduce((a, d) => a + (d ? d.kwh[m] : 0), 0);
+    const counted = days.filter(Boolean).length;
+    el.innerHTML = days.map((d, k) => `<div class="col${d ? '' : ' future'}"${d ? ` data-tip="${tipHtml(lbl(k),
+        [['Solar', d.kwh[0].toFixed(1) + ' kWh'], ['Home used', d.kwh[1].toFixed(1) + ' kWh'], ['From grid', d.kwh[2].toFixed(1) + ' kWh']])}"` : ''}>
+      <i style="height:${(d ? d.kwh[m] : 0) / max * 97}%"></i>${k % every ? '' : `<span class="t">${lbl(k)}</span>`}</div>`).join('');
+    $('ch-cap').textContent = `${tot.toFixed(1)} kWh in total` + (counted ? ` · ${(tot / counted).toFixed(1)} kWh a day on average over ${counted} day${counted === 1 ? '' : 's'} with readings` : '') + ' · kWh per day.';
+  }
+  el.setAttribute('aria-label', `${CH[m][0]} per day: ` + days.map((d, k) => `${lbl(k)} ${d ? (m === 3 ? d.soc && `${d.soc[0]}–${d.soc[1]}%` : d.kwh[m].toFixed(1) + ' kWh') : 'no data'}`).join('; '));
+}
+$('ch-dlg').addEventListener('close', () => { $('tip').hidden = true; document.body.append($('tip')); });
+$('ch-dlg').addEventListener('click', e => {
+  const r = $('ch-dlg').getBoundingClientRect();
+  if (e.target === $('ch-dlg') && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) $('ch-dlg').close();
+});
+
 function drawBalance(rep, n) {
   // Every kWh that came in (grid + solar + earlier battery charge) ends up in the home, the battery, or lost.
   const f = v => `${v.toFixed(1)} kWh`, inn = rep.energy_in, gridIn = Object.values(rep.grid_kwh).reduce((a, b) => a + b, 0);

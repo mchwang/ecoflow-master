@@ -164,6 +164,24 @@ def day_data(day, now, cap_wh):
             "solarDpu": [round(x, 2) for x in solar], "report": _rounded(day_report([(*r[:5], r[7]) for r in rows], cap_wh))}
 
 
+def range_data(start, days):
+    """Each local day in [start, start+days): kWh [solar, home, from grid] counted as in day_data, battery % [low, high, avg]."""
+    t0 = datetime.combine(start, datetime.min.time(), TZ)
+    by_day = {}
+    for ts, soc, load, grid, solar, *_ in db.readings_since(t0.timestamp(), (t0 + timedelta(days=days)).timestamp()):
+        t = datetime.fromtimestamp(ts, TZ)
+        by_day.setdefault(t.date(), []).append((t, soc, solar, load, grid))
+    out = []
+    for k in range(days):
+        d = start + timedelta(days=k)
+        rows = by_day.get(d, [])
+        hours = hourly_kwh([(t, solar, load, grid) for t, _, solar, load, grid in rows])
+        socs = [r[1] for r in rows if r[1] is not None]
+        out.append({"date": d.isoformat(), "readings": len(rows), "kwh": [round(sum(h[i] for h in hours), 2) for i in range(3)],
+                    "soc": [round(min(socs)), round(max(socs)), round(sum(socs) / len(socs))] if socs else None})
+    return out
+
+
 def today_solar_kw(now, max_gap_s=300):
     """Measured solar so far today: {hour: average kW over the minutes with readings}.
     Hours with under 10 minutes of readings (app down, or the hour just started) are left out, not shown as 0."""
@@ -986,6 +1004,14 @@ class Handler(BaseHTTPRequestHandler):
             cap = state.get("cap_wh") or DPU_WH * 5
             self._json({**day_data(day, now, cap), "today": now.date().isoformat(),
                         "first": first and datetime.fromtimestamp(first, TZ).date().isoformat()})
+        elif self.path.startswith("/api/range"):  # /api/range?start=YYYY-MM-DD&days=N: daily totals for the week/month charts
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                start, days = datetime.strptime(q["start"][0], "%Y-%m-%d").date(), int(q["days"][0])
+                assert 1 <= days <= 31
+            except (KeyError, ValueError, AssertionError):
+                return self._json({"error": "start must be YYYY-MM-DD and days 1-31"}, 400)
+            self._json({"days": range_data(start, days), "today": datetime.now(TZ).date().isoformat()})
         elif self.path == "/api/state":
             self._json({**state, "config": cfg, "rate_plan": plan_source(), "demo": DEMO})
         else:

@@ -487,6 +487,15 @@ class Commands(Base):
         r(2, 7, 2000, h=11)                            # 2 h later (app was down): that drop isn't counted
         self.assertAlmostEqual(server.day_data(at(9, day=4).date(), at(12), 30720)["report"]["stored_kwh"], 0.1)
 
+    def test_range_totals_each_day(self):
+        r = lambda d, h, m, soc, solar: server.db.add_reading(at(h, m, day=d).timestamp(), soc, solar, 1000, 500, 0, 0)
+        r(4, 12, 0, 40, 2000); r(4, 12, 1, 60, 2000); r(4, 12, 2, 50, 0)   # two minutes: 2 kW solar, 1 kW home, 0.5 kW grid
+        r(5, 23, 58, 70, 0); r(6, 0, 0, 80, 0)                              # a reading just before midnight isn't carried into the next day
+        d4, d5, d6 = server.range_data(at(0, day=4).date(), 3)
+        self.assertEqual([round(x, 3) for x in d4["kwh"]], [0.07, 0.03, 0.02])   # rounded to 0.01 kWh
+        self.assertEqual(d4["soc"], [40, 60, 50])
+        self.assertEqual((d5["kwh"], d5["soc"], d6["soc"]), ([0, 0, 0], [70, 70, 70], [80, 80, 80]))
+
     def test_measured_solar_per_hour_for_the_forecast_chart(self):
         r = lambda h, m, w: server.db.add_reading(at(h, m).timestamp(), 50, w, 0, 0, 0, 0)
         for m in range(0, 60, 5):
