@@ -791,7 +791,8 @@ function drawSoc(soc, isToday) {
   const ext = f => soc.reduce((a, p) => f(p[1], a[1]) ? p : a, soc[0]), lo = ext((a, b) => a < b), hi = ext((a, b) => a > b);
   const hm = m => t12(`${Math.floor(m / 60)}:${m % 60}`);
   setText('td-soc', soc.length ? `${lo[1]}–${hi[1]}%` : '–');
-  $('td-soc').dataset.tip = soc.length ? tipHtml('Battery level', [['Low', `${lo[1]}% at ${hm(lo[0])}`], ['High', `${hi[1]}% at ${hm(hi[0])}`]]) : '';
+  if (soc.length) $('td-soc').dataset.tip = tipHtml('Battery level', [['Low', `${lo[1]}% at ${hm(lo[0])}`], ['High', `${hi[1]}% at ${hm(hi[0])}`]]);
+  else $('td-soc').removeAttribute('data-tip');  // an empty data-tip would still open an empty tooltip box
   if (!soc.length) { $('hr-soc').innerHTML = `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`; return; }
   const runs = [];
   soc.forEach((p, k) => (k && p[0] - soc[k - 1][0] <= 10 ? runs.at(-1) : runs[runs.length] = []).push(p));
