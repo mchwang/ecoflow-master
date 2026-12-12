@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 # tzdata: zoneinfo needs it for the rate plan's time zone; slim images ship without system zone files
 RUN pip install --no-cache-dir tzdata==2025.2 && useradd --create-home app && mkdir /data && chown app /data
