@@ -664,8 +664,7 @@ async function refresh() {
   const resWh = (floor || 0) / 100 * (s.fullCapWh || 0), resMin = s.loadWatt ? resWh / s.loadWatt * 60 : null;
   $('bfacts').innerHTML = [
     ['Outage reserve', `${floor ?? '–'}% · ${(resWh / 1000).toFixed(1)} kWh`, (resMin ? `~${Math.floor(resMin / 60)}h ${Math.round(resMin % 60)}m at current load` : '')],
-    ['Max charge level', `${s.maxChargeSoc ?? '–'}%`, 'panel stops charging here'],
-    ['Grid charge power', w(s.chargeWattPower), 'used to time grid charging']]
+    ['Max charge level', `${s.maxChargeSoc ?? '–'}%`, 'panel stops charging here']]
     .map(([k, v, sub]) => `<div><span>${k}</span><b class="num">${v}</b>${sub ? `<br><small>${sub}</small>` : ''}</div>`).join('');
   $('bats').innerHTML = s.batteries.map(b => `<div class="batt">
       <span class="badge" style="--c:${b.enabled === 0 ? 'var(--mute)' : 'var(--batt)'}">${icon(on(b.forceCharge) ? 'bolt-batt' : 'battery', 'ic')}</span>
