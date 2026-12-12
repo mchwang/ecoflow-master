@@ -460,10 +460,10 @@
         <input type="date" id="day-pick" aria-label="Day to show" onchange="pickDay(this.value)">
         <button class="ghost" id="day-next" aria-label="Next day" onclick="stepDay(1)">›</button><button id="day-today" onclick="pickDay(null)">Today</button></div></div>
     <div class="hrgrid">
-      <div class="hrblock" style="--c:var(--solar)" role="button" tabindex="0" aria-haspopup="dialog" onclick="openChart(0)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(0)}"><div class="hrhead"><svg class="ic"><use href="#i-sun"/></svg>Solar generated <b class="num" id="td-solar">–</b></div><div class="hr" id="hr0" role="img"></div></div>
-      <div class="hrblock" style="--c:var(--home)" role="button" tabindex="0" aria-haspopup="dialog" onclick="openChart(1)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(1)}"><div class="hrhead"><svg class="ic"><use href="#i-home"/></svg>Home used <b class="num" id="td-home">–</b></div><div class="hr" id="hr1" role="img"></div></div>
-      <div class="hrblock" style="--c:var(--grid)" role="button" tabindex="0" aria-haspopup="dialog" onclick="openChart(2)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(2)}"><div class="hrhead"><svg class="ic"><use href="#i-plug"/></svg>From grid <b class="num" id="td-grid">–</b></div><div class="hr" id="hr2" role="img"></div></div>
-      <div class="hrblock" style="--c:var(--batt)" role="button" tabindex="0" aria-haspopup="dialog" onclick="openChart(3)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(3)}"><div class="hrhead"><svg class="ic"><use href="#i-battery"/></svg>Battery level <b class="num" id="td-soc">–</b></div><div class="hr soc" id="hr-soc" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--solar)" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Solar generated: open larger chart" onclick="openChart(0)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(0)}"><div class="hrhead"><svg class="ic"><use href="#i-sun"/></svg>Solar generated <b class="num" id="td-solar">–</b></div><div class="hr" id="hr0" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--home)" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Home used: open larger chart" onclick="openChart(1)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(1)}"><div class="hrhead"><svg class="ic"><use href="#i-home"/></svg>Home used <b class="num" id="td-home">–</b></div><div class="hr" id="hr1" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--grid)" role="button" tabindex="0" aria-haspopup="dialog" aria-label="From grid: open larger chart" onclick="openChart(2)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(2)}"><div class="hrhead"><svg class="ic"><use href="#i-plug"/></svg>From grid <b class="num" id="td-grid">–</b></div><div class="hr" id="hr2" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--batt)" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Battery level: open larger chart" onclick="openChart(3)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(3)}"><div class="hrhead"><svg class="ic"><use href="#i-battery"/></svg>Battery level <b class="num" id="td-soc">–</b></div><div class="hr soc" id="hr-soc" role="img"></div></div>
     </div>
     <p class="caption">kWh per hour, from the readings taken every minute. Hover a bar for that hour's details; click or tap a chart to enlarge it and see past days, weeks and months; each chart has its own scale. Battery level is the charge at each reading, 0–100%.</p>
     <h3 class="subh">Energy flow</h3>
@@ -774,6 +774,15 @@ function stepDay(n) {
   const d = new Date((dayData?.date || new Date().toISOString().slice(0, 10)) + 'T12:00:00');
   d.setDate(d.getDate() + n); pickDay(d.toISOString().slice(0, 10));
 }
+// 24 hourly bars of r.hourly[*][i] (whole day, so the charts line up), an hour label every `every` hours
+function hourBars(r, i, every) {
+  const hrs = r.hourly, isToday = r.date === r.today, max = Math.max(0.01, ...hrs.map(h => h[i]));
+  return r.readings ? Array.from({ length: 24 }, (_, k) => {
+    const v = hrs[k]?.[i];
+    return `<div class="col${v == null ? ' future' : ''}"${v == null ? '' : ` data-tip="${hourTip(k, hrs[k], isToday && k === hrs.length - 1)}"`}>
+      <i style="height:${(v || 0) / max * 97}%"></i>${k % every ? '' : `<span class="t">${t12(k + ':00')}</span>`}</div>`;
+  }).join('') : `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`;
+}
 function renderDay(r) {
   const isToday = r.date === r.today, rep = r.report, hrs = r.hourly, kwh = v => `${v.toFixed(1)} kWh`;
   $('td-title').textContent = isToday ? 'Today' : new Date(r.date + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
@@ -782,12 +791,7 @@ function renderDay(r) {
   const tot = i => hrs.reduce((a, h) => a + h[i], 0);
   ['td-solar', 'td-home', 'td-grid'].forEach((id, i) => setText(id, r.readings ? kwh(tot(i)) : '–'));
   ['Solar', 'Home used', 'From grid'].forEach((name, i) => {
-    const max = Math.max(0.01, ...hrs.map(h => h[i]));
-    $('hr' + i).innerHTML = r.readings ? Array.from({ length: 24 }, (_, k) => {  // whole day, so the three charts line up
-      const v = hrs[k]?.[i];
-      return `<div class="col${v == null ? ' future' : ''}"${v == null ? '' : ` data-tip="${hourTip(k, hrs[k], isToday && k === hrs.length - 1)}"`}>
-        <i style="height:${(v || 0) / max * 97}%"></i>${k % 6 ? '' : `<span class="t">${t12(k + ':00')}</span>`}</div>`;
-    }).join('') : `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`;
+    $('hr' + i).innerHTML = hourBars(r, i, 6);
     $('hr' + i).setAttribute('aria-label', `${name} kWh per hour: ` + hrs.map((h, k) => `${t12(k + ':00')} ${h[i].toFixed(2)}`).join('; '));
   });
   drawSoc('hr-soc', r.soc || [], isToday);
@@ -865,24 +869,20 @@ async function drawChart() {
   const today = dayData?.today || isoDay(new Date());
   $('ch-next').disabled = isoDay(end) >= today; $('ch-prev').disabled = !!first && isoDay(start) <= first;
   if (ch.mode === 'day') {
-    const r = ch.date === dayData?.date ? dayData : await fetch('/api/day?date=' + ch.date).then(r => r.json());
+    const r = ch.date === dayData?.date ? dayData : await fetch('/api/day?date=' + ch.date).then(r => r.json()).catch(() => ({ error: 'Could not load that period. Check the connection and try again.' }));
     if (seq !== chSeq) return;  // a newer pick happened while this loaded
-    if (r.error) return showError(r.error);
+    if (r.error) { el.innerHTML = ''; $('ch-cap').textContent = r.error; return; }  // the page's error banner is hidden behind the modal
     const isToday = r.date === r.today, hrs = r.hourly;
     el.classList.remove('soc');
     if (m === 3) drawSoc('ch-chart', r.soc || [], isToday);
-    else el.innerHTML = r.readings ? (() => { const max = Math.max(0.01, ...hrs.map(h => h[m])); return Array.from({ length: 24 }, (_, k) => {
-        const v = hrs[k]?.[m];
-        return `<div class="col${v == null ? ' future' : ''}"${v == null ? '' : ` data-tip="${hourTip(k, hrs[k], isToday && k === hrs.length - 1)}"`}>
-          <i style="height:${(v || 0) / max * 97}%"></i>${k % 3 ? '' : `<span class="t">${t12(k + ':00')}</span>`}</div>`; }).join(''); })()
-      : `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`;
+    else el.innerHTML = hourBars(r, m, 3);
     const tot = r.readings && m < 3 ? hrs.reduce((a, h) => a + h[m], 0) : null;
     $('ch-cap').textContent = m === 3 ? 'Battery charge at each reading, 0–100%.' : `${tot == null ? '–' : tot.toFixed(1) + ' kWh'} in total · kWh per hour.`;
     return;
   }
-  const r = await fetch(`/api/range?start=${isoDay(start)}&days=${n}`).then(r => r.json());
+  const r = await fetch(`/api/range?start=${isoDay(start)}&days=${n}`).then(r => r.json()).catch(() => ({ error: 'Could not load that period. Check the connection and try again.' }));
   if (seq !== chSeq) return;
-  if (r.error) return showError(r.error);
+  if (r.error) { el.innerHTML = ''; $('ch-cap').textContent = r.error; return; }  // the page's error banner is hidden behind the modal
   const days = r.days.map(d => d.readings && d.date <= r.today ? d : null), every = n > 7 ? 7 : 1;
   const lbl = k => fmt(noon(r.days[k].date), n > 7 ? { month: 'short', day: 'numeric' } : { weekday: 'short', day: 'numeric' });
   el.classList.remove('soc');
