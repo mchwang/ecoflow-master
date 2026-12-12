@@ -169,7 +169,7 @@
   .hr .col { flex:1; min-width:0; height:100%; display:flex; flex-direction:column; justify-content:flex-end; position:relative; }
   .hr i { display:block; background:var(--c); border-radius:2px 2px 0 0; min-height:1px; }
   .hr .col.future i { background:none; }
-  .hr.soc { height:150px; }  /* battery level: line over 24 transparent hour columns that carry the tooltips */
+  /* battery level: line over 24 transparent hour columns that carry the tooltips */
   .hr.soc svg { position:absolute; inset:0 0 18px; width:100%; height:calc(100% - 18px); overflow:visible; pointer-events:none; }
   .hr.soc .area { fill:color-mix(in srgb, var(--c) 18%, transparent); } .hr.soc .line { fill:none; stroke:var(--c); stroke-width:2; stroke-linejoin:round; }
   .hr.soc .grid { stroke:var(--line); stroke-dasharray:3 3; } .hr.soc .y { position:absolute; right:0; font-size:11px; color:var(--mute); transform:translateY(-100%); }
@@ -458,8 +458,8 @@
       <div class="hrblock" style="--c:var(--solar)"><div class="hrhead"><svg class="ic"><use href="#i-sun"/></svg>Solar generated <b class="num" id="td-solar">–</b></div><div class="hr" id="hr0" role="img"></div></div>
       <div class="hrblock" style="--c:var(--home)"><div class="hrhead"><svg class="ic"><use href="#i-home"/></svg>Home used <b class="num" id="td-home">–</b></div><div class="hr" id="hr1" role="img"></div></div>
       <div class="hrblock" style="--c:var(--grid)"><div class="hrhead"><svg class="ic"><use href="#i-plug"/></svg>From grid <b class="num" id="td-grid">–</b></div><div class="hr" id="hr2" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--batt)"><div class="hrhead"><svg class="ic"><use href="#i-battery"/></svg>Battery level <b class="num" id="td-soc">–</b></div><div class="hr soc" id="hr-soc" role="img"></div></div>
     </div>
-    <div class="hrblock" style="--c:var(--batt)"><div class="hrhead"><svg class="ic"><use href="#i-battery"/></svg>Battery level <b class="num" id="td-soc">–</b></div><div class="hr soc" id="hr-soc" role="img"></div></div>
     <p class="caption">kWh per hour, from the readings taken every minute. Hover or tap a bar for that hour's details; each chart has its own scale. Battery level is the charge at each reading, 0–100%.</p>
     <h3 class="subh">Energy flow</h3>
     <div class="fc-wrap"><svg id="sankey" class="sankey" role="img"></svg></div>
@@ -791,7 +791,8 @@ function drawSoc(soc, isToday) {
   // x = minute of day (0-1440), y = 100 - %; the line breaks where readings stop for over 10 minutes.
   const ext = f => soc.reduce((a, p) => f(p[1], a[1]) ? p : a, soc[0]), lo = ext((a, b) => a < b), hi = ext((a, b) => a > b);
   const hm = m => t12(`${Math.floor(m / 60)}:${m % 60}`);
-  setText('td-soc', soc.length ? `low ${lo[1]}% at ${hm(lo[0])} · high ${hi[1]}% at ${hm(hi[0])}` : '–');
+  setText('td-soc', soc.length ? `${lo[1]}–${hi[1]}%` : '–');
+  $('td-soc').dataset.tip = soc.length ? tipHtml('Battery level', [['Low', `${lo[1]}% at ${hm(lo[0])}`], ['High', `${hi[1]}% at ${hm(hi[0])}`]]) : '';
   if (!soc.length) { $('hr-soc').innerHTML = `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`; return; }
   const runs = [];
   soc.forEach((p, k) => (k && p[0] - soc[k - 1][0] <= 10 ? runs.at(-1) : runs[runs.length] = []).push(p));
@@ -799,7 +800,7 @@ function drawSoc(soc, isToday) {
   const svg = `<svg viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true">
     ${[25, 50, 75].map(y => `<line class="grid" x1="0" x2="1440" y1="${y}" y2="${y}" vector-effect="non-scaling-stroke"/>`).join('')}
     ${runs.map(run => `<path class="area" d="${line(run)}L${run.at(-1)[0]},100L${run[0][0]},100Z"/><path class="line" d="${line(run)}" vector-effect="non-scaling-stroke"/>`).join('')}</svg>`
-    + [100, 50].map(y => `<span class="y" style="top:${(100 - y) / 100 * 132}px">${y}%</span>`).join('');
+    + [100, 50].map(y => `<span class="y" style="top:calc((100% - 18px) * ${(100 - y) / 100})">${y}%</span>`).join('');
   const cols = Array.from({ length: 24 }, (_, k) => {
     const h = soc.filter(p => p[0] >= k * 60 && p[0] < k * 60 + 60).map(p => p[1]);
     const tip = h.length ? ` data-tip="${tipHtml(span(k), [['Low', Math.min(...h) + '%'], ['High', Math.max(...h) + '%'], ['End of hour', h.at(-1) + '%']])}"` : '';
