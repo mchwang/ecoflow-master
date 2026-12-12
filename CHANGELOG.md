@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.5.6 — 2026-12-09
+## 0.5.6 — 2026-12-12
+
+### Charts
+- Click or tap any of the four Today charts to open it larger, with Day, Week and Month views and ‹ › to step back through earlier periods. Week and month show one bar per day: kWh for solar, home and grid, and the day's low-to-high range for the battery (hover a bar for its average). New endpoint: `/api/range?start=YYYY-MM-DD&days=N` (N 1–31).
+- The Today card has a battery level chart through the day: the day's low and high, and each hour's low and high on hover.
+- The Batteries card no longer shows the Grid charge power tile, which was a fixed value.
+
+### Docker
+- Base image is now python:3.15-slim. It clears 11 high-severity CVEs found in the Debian packages of python:3.13-slim.
 
 ### Battery hold
 - A grid charge started by the panel during a hold releases the hold for the rest of the day. In TOU mode the panel follows the schedule set in the EcoFlow app, which grid-charged both DPUs at 4 kW each during a hold (2026-12-08, 2 PM). The hold comes back the next day.
