@@ -460,10 +460,10 @@
         <input type="date" id="day-pick" aria-label="Day to show" onchange="pickDay(this.value)">
         <button class="ghost" id="day-next" aria-label="Next day" onclick="stepDay(1)">›</button><button id="day-today" onclick="pickDay(null)">Today</button></div></div>
     <div class="hrgrid">
-      <div class="hrblock" style="--c:var(--solar)" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Solar generated: open larger chart" onclick="openChart(0)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(0)}"><div class="hrhead"><svg class="ic"><use href="#i-sun"/></svg>Solar generated <b class="num" id="td-solar">–</b></div><div class="hr" id="hr0" role="img"></div></div>
-      <div class="hrblock" style="--c:var(--home)" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Home used: open larger chart" onclick="openChart(1)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(1)}"><div class="hrhead"><svg class="ic"><use href="#i-home"/></svg>Home used <b class="num" id="td-home">–</b></div><div class="hr" id="hr1" role="img"></div></div>
-      <div class="hrblock" style="--c:var(--grid)" role="button" tabindex="0" aria-haspopup="dialog" aria-label="From grid: open larger chart" onclick="openChart(2)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(2)}"><div class="hrhead"><svg class="ic"><use href="#i-plug"/></svg>From grid <b class="num" id="td-grid">–</b></div><div class="hr" id="hr2" role="img"></div></div>
-      <div class="hrblock" style="--c:var(--batt)" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Battery level: open larger chart" onclick="openChart(3)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(3)}"><div class="hrhead"><svg class="ic"><use href="#i-battery"/></svg>Battery level <b class="num" id="td-soc">–</b></div><div class="hr soc" id="hr-soc" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--solar)" role="button" tabindex="0" aria-haspopup="dialog" aria-labelledby="hh0" onclick="openChart(0)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(0)}"><div class="hrhead" id="hh0"><svg class="ic"><use href="#i-sun"/></svg>Solar generated <b class="num" id="td-solar">–</b></div><div class="hr" id="hr0" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--home)" role="button" tabindex="0" aria-haspopup="dialog" aria-labelledby="hh1" onclick="openChart(1)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(1)}"><div class="hrhead" id="hh1"><svg class="ic"><use href="#i-home"/></svg>Home used <b class="num" id="td-home">–</b></div><div class="hr" id="hr1" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--grid)" role="button" tabindex="0" aria-haspopup="dialog" aria-labelledby="hh2" onclick="openChart(2)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(2)}"><div class="hrhead" id="hh2"><svg class="ic"><use href="#i-plug"/></svg>From grid <b class="num" id="td-grid">–</b></div><div class="hr" id="hr2" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--batt)" role="button" tabindex="0" aria-haspopup="dialog" aria-labelledby="hh3" onclick="openChart(3)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openChart(3)}"><div class="hrhead" id="hh3"><svg class="ic"><use href="#i-battery"/></svg>Battery level <b class="num" id="td-soc">–</b></div><div class="hr soc" id="hr-soc" role="img"></div></div>
     </div>
     <p class="caption">kWh per hour, from the readings taken every minute. Hover a bar for that hour's details; click or tap a chart to enlarge it and see past days, weeks and months; each chart has its own scale. Battery level is the charge at each reading, 0–100%.</p>
     <h3 class="subh">Energy flow</h3>
@@ -838,6 +838,7 @@ const CH = [['Solar generated', 'solar'], ['Home used', 'home'], ['From grid', '
 let ch = { m: 0, mode: 'day', date: null }, chSeq = 0;
 const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const noon = s => new Date(s + 'T12:00:00');
+const load = url => fetch(url).then(r => r.json()).catch(() => ({ error: 'Could not load that period. Check the connection and try again.' }));
 function chartSpan() {  // [first day, number of days] of the shown period
   const d = noon(ch.date);
   if (ch.mode === 'day') return [d, 1];
@@ -869,7 +870,7 @@ async function drawChart() {
   const today = dayData?.today || isoDay(new Date());
   $('ch-next').disabled = isoDay(end) >= today; $('ch-prev').disabled = !!first && isoDay(start) <= first;
   if (ch.mode === 'day') {
-    const r = ch.date === dayData?.date ? dayData : await fetch('/api/day?date=' + ch.date).then(r => r.json()).catch(() => ({ error: 'Could not load that period. Check the connection and try again.' }));
+    const r = ch.date === dayData?.date ? dayData : await load('/api/day?date=' + ch.date);
     if (seq !== chSeq) return;  // a newer pick happened while this loaded
     if (r.error) { el.innerHTML = ''; $('ch-cap').textContent = r.error; return; }  // the page's error banner is hidden behind the modal
     const isToday = r.date === r.today, hrs = r.hourly;
@@ -880,7 +881,7 @@ async function drawChart() {
     $('ch-cap').textContent = m === 3 ? 'Battery charge at each reading, 0–100%.' : `${tot == null ? '–' : tot.toFixed(1) + ' kWh'} in total · kWh per hour.`;
     return;
   }
-  const r = await fetch(`/api/range?start=${isoDay(start)}&days=${n}`).then(r => r.json()).catch(() => ({ error: 'Could not load that period. Check the connection and try again.' }));
+  const r = await load(`/api/range?start=${isoDay(start)}&days=${n}`);
   if (seq !== chSeq) return;
   if (r.error) { el.innerHTML = ''; $('ch-cap').textContent = r.error; return; }  // the page's error banner is hidden behind the modal
   const days = r.days.map(d => d.readings && d.date <= r.today ? d : null), every = n > 7 ? 7 : 1;

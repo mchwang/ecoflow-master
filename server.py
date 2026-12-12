@@ -1008,8 +1008,9 @@ class Handler(BaseHTTPRequestHandler):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             try:
                 start, days = datetime.strptime(q["start"][0], "%Y-%m-%d").date(), int(q["days"][0])
-                assert 1 <= days <= 31
-            except (KeyError, ValueError, AssertionError):
+                if not 1 <= days <= 31:
+                    raise ValueError
+            except (KeyError, ValueError):
                 return self._json({"error": "start must be YYYY-MM-DD and days 1-31"}, 400)
             self._json({"days": range_data(start, days), "today": datetime.now(TZ).date().isoformat()})
         elif self.path == "/api/state":
