@@ -795,6 +795,7 @@ class Http(HttpServer):
         self.assertAlmostEqual(r["report"]["solar_home"], 1.2 / 60, places=3)    # 2 min x 600 W
         self.assertAlmostEqual(r["report"]["grid_kwh"]["off-peak"], 0.8 / 60, places=3)
         self.assertEqual(len(r["hourly"]), 24)                                     # a past day shows all hours
+        self.assertEqual(r["soc"], [[540, 50], [541, 50], [542, 50]])             # battery level by minute of day
         self.assertEqual(self.get("/api/day?date=2026-13-40")[0], 400)
 
     def test_state_with_times_in_it_still_loads(self):  # 2026-11-15: a grid-charge start time made /api/state a 502

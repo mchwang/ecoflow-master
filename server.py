@@ -160,6 +160,7 @@ def day_data(day, now, cap_wh):
     solar = daily_solar_kwh([(t, s1, s2) for t, _, _, _, _, s1, s2, _ in rows]).get(day.isoformat(), [0.0, 0.0])
     upto = now.hour + 1 if day == now.date() else 24
     return {"date": day.isoformat(), "readings": len(rows), "hourly": [[round(x, 3) for x in h] for h in hours[:upto]],
+            "soc": [[t.hour * 60 + t.minute, round(soc)] for t, soc, *_ in rows if soc is not None],  # [minute of day, %]
             "solarDpu": [round(x, 2) for x in solar], "report": _rounded(day_report([(*r[:5], r[7]) for r in rows], cap_wh))}
 
 

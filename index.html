@@ -169,6 +169,11 @@
   .hr .col { flex:1; min-width:0; height:100%; display:flex; flex-direction:column; justify-content:flex-end; position:relative; }
   .hr i { display:block; background:var(--c); border-radius:2px 2px 0 0; min-height:1px; }
   .hr .col.future i { background:none; }
+  /* battery level: line over 24 transparent hour columns that carry the tooltips */
+  .hr.soc svg { position:absolute; inset:0 0 18px; width:100%; height:calc(100% - 18px); overflow:visible; pointer-events:none; }
+  .hr.soc .area { fill:color-mix(in srgb, var(--c) 18%, transparent); } .hr.soc .line { fill:none; stroke:var(--c); stroke-width:2; stroke-linejoin:round; }
+  .hr.soc .grid { stroke:var(--line); stroke-dasharray:3 3; } .hr.soc .y { position:absolute; right:0; font-size:11px; color:var(--mute); transform:translateY(-100%); }
+  .hr.soc [data-tip]:hover { background:color-mix(in srgb, var(--c) 10%, transparent); }
   .hr .t { position:absolute; top:calc(100% + 3px); left:0; font-size:12px; color:var(--mute); white-space:nowrap; }
 
   .controls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; border-top:1px solid var(--line); padding-top:14px; }
@@ -453,8 +458,9 @@
       <div class="hrblock" style="--c:var(--solar)"><div class="hrhead"><svg class="ic"><use href="#i-sun"/></svg>Solar generated <b class="num" id="td-solar">–</b></div><div class="hr" id="hr0" role="img"></div></div>
       <div class="hrblock" style="--c:var(--home)"><div class="hrhead"><svg class="ic"><use href="#i-home"/></svg>Home used <b class="num" id="td-home">–</b></div><div class="hr" id="hr1" role="img"></div></div>
       <div class="hrblock" style="--c:var(--grid)"><div class="hrhead"><svg class="ic"><use href="#i-plug"/></svg>From grid <b class="num" id="td-grid">–</b></div><div class="hr" id="hr2" role="img"></div></div>
+      <div class="hrblock" style="--c:var(--batt)"><div class="hrhead"><svg class="ic"><use href="#i-battery"/></svg>Battery level <b class="num" id="td-soc">–</b></div><div class="hr soc" id="hr-soc" role="img"></div></div>
     </div>
-    <p class="caption">kWh per hour, from the readings taken every minute. Hover or tap a bar for that hour's details; each chart has its own scale.</p>
+    <p class="caption">kWh per hour, from the readings taken every minute. Hover or tap a bar for that hour's details; each chart has its own scale. Battery level is the charge at each reading, 0–100%.</p>
     <h3 class="subh">Energy flow</h3>
     <div class="fc-wrap"><svg id="sankey" class="sankey" role="img"></svg></div>
     <p class="caption">Where the day's energy came from (left) and went (right). Grid power is split by rate period with what it cost.</p>
@@ -658,8 +664,7 @@ async function refresh() {
   const resWh = (floor || 0) / 100 * (s.fullCapWh || 0), resMin = s.loadWatt ? resWh / s.loadWatt * 60 : null;
   $('bfacts').innerHTML = [
     ['Outage reserve', `${floor ?? '–'}% · ${(resWh / 1000).toFixed(1)} kWh`, (resMin ? `~${Math.floor(resMin / 60)}h ${Math.round(resMin % 60)}m at current load` : '')],
-    ['Max charge level', `${s.maxChargeSoc ?? '–'}%`, 'panel stops charging here'],
-    ['Grid charge power', w(s.chargeWattPower), 'used to time grid charging']]
+    ['Max charge level', `${s.maxChargeSoc ?? '–'}%`, 'panel stops charging here']]
     .map(([k, v, sub]) => `<div><span>${k}</span><b class="num">${v}</b>${sub ? `<br><small>${sub}</small>` : ''}</div>`).join('');
   $('bats').innerHTML = s.batteries.map(b => `<div class="batt">
       <span class="badge" style="--c:${b.enabled === 0 ? 'var(--mute)' : 'var(--batt)'}">${icon(on(b.forceCharge) ? 'bolt-batt' : 'battery', 'ic')}</span>
@@ -768,6 +773,7 @@ function renderDay(r) {
     }).join('') : `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`;
     $('hr' + i).setAttribute('aria-label', `${name} kWh per hour: ` + hrs.map((h, k) => `${t12(k + ':00')} ${h[i].toFixed(2)}`).join('; '));
   });
+  drawSoc(r.soc || [], isToday);
   drawSankey(rep, r.readings);
   drawBalance(rep, r.readings);
   const sv = last?.savings, m = v => (v < 0 ? '−$' : '$') + Math.abs(v).toFixed(2);
@@ -779,6 +785,29 @@ function renderDay(r) {
       sv ? `Month ${m(sv.total)} · All time ${m(sv.allTime)} (${sv.days} day${sv.days === 1 ? '' : 's'})` : ''],
     ['Est. per year', sv?.annual != null ? m(sv.annual) : '–', sv?.annual != null ? 'from the daily average so far' : 'after a week of history'],
   ].map(([k, v, sub]) => `<div class="fact"><div><span class="label">${k}</span><b class="num">${v}</b><span class="mute" style="font-size:13px">${sub}</span></div></div>`).join('');
+}
+function drawSoc(soc, isToday) {
+  // x = minute of day (0-1440), y = 100 - %; the line breaks where readings stop for over 10 minutes.
+  const ext = f => soc.reduce((a, p) => f(p[1], a[1]) ? p : a, soc[0]), lo = ext((a, b) => a < b), hi = ext((a, b) => a > b);
+  const hm = m => t12(`${Math.floor(m / 60)}:${m % 60}`);
+  setText('td-soc', soc.length ? `${lo[1]}–${hi[1]}%` : '–');
+  if (soc.length) $('td-soc').dataset.tip = tipHtml('Battery level', [['Low', `${lo[1]}% at ${hm(lo[0])}`], ['High', `${hi[1]}% at ${hm(hi[0])}`]]);
+  else $('td-soc').removeAttribute('data-tip');  // an empty data-tip would still open an empty tooltip box
+  if (!soc.length) { $('hr-soc').innerHTML = `<span class="mute">No readings ${isToday ? 'yet today' : 'for this day'}.</span>`; return; }
+  const runs = [];
+  soc.forEach((p, k) => (k && p[0] - soc[k - 1][0] <= 10 ? runs.at(-1) : runs[runs.length] = []).push(p));
+  const line = run => run.map(([m, v], k) => `${k ? 'L' : 'M'}${m},${100 - v}`).join('');
+  const svg = `<svg viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true">
+    ${[25, 50, 75].map(y => `<line class="grid" x1="0" x2="1440" y1="${y}" y2="${y}" vector-effect="non-scaling-stroke"/>`).join('')}
+    ${runs.map(run => `<path class="area" d="${line(run)}L${run.at(-1)[0]},100L${run[0][0]},100Z"/><path class="line" d="${line(run)}" vector-effect="non-scaling-stroke"/>`).join('')}</svg>`
+    + [100, 50].map(y => `<span class="y" style="top:calc((100% - 18px) * ${(100 - y) / 100})">${y}%</span>`).join('');
+  const cols = Array.from({ length: 24 }, (_, k) => {
+    const h = soc.filter(p => p[0] >= k * 60 && p[0] < k * 60 + 60).map(p => p[1]);
+    const tip = h.length ? ` data-tip="${tipHtml(span(k), [['Low', Math.min(...h) + '%'], ['High', Math.max(...h) + '%'], ['End of hour', h.at(-1) + '%']])}"` : '';
+    return `<div class="col"${tip}>${k % 6 ? '' : `<span class="t">${t12(k + ':00')}</span>`}</div>`;
+  }).join('');
+  $('hr-soc').innerHTML = svg + cols;
+  $('hr-soc').setAttribute('aria-label', `Battery level through the day: low ${lo[1]}% at ${hm(lo[0])}, high ${hi[1]}% at ${hm(hi[0])}`);
 }
 function drawBalance(rep, n) {
   // Every kWh that came in (grid + solar + earlier battery charge) ends up in the home, the battery, or lost.
