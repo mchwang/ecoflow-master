@@ -17,7 +17,7 @@ import traceback
 import urllib.parse
 import urllib.request
 from collections import Counter, deque
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -963,7 +963,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _json(self, obj, code=200):
-        body = json.dumps(obj, default=lambda o: o.isoformat() if isinstance(o, datetime) else list(o)).encode()  # deque, datetime
+        body = json.dumps(obj, default=lambda o: o.isoformat() if isinstance(o, date) else list(o)).encode()  # deque, date, datetime
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
