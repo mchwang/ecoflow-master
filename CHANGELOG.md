@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.7 — 2026-12-12
+
+### Fixes
+- The dashboard no longer shows "Dashboard server unreachable" after a TOU grid charge. The day the hold was released (0.5.6) was stored as a date, which `/api/state` couldn't send, so every request failed until the server restarted.
+- `/healthz` now fails when `/api/state` can't be sent, so Docker and Coolify report the app as unhealthy instead of ok. It returns only the error type, since it needs no login.
+
 ## 0.5.6 — 2026-12-12
 
 ### Charts
