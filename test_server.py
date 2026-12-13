@@ -815,6 +815,14 @@ class Http(HttpServer):
         server.state.pop("unplannedCharge"); server.state.pop("touCharged")
         self.assertEqual(self.get("/api/day?date=2026-11-04")[1]["readings"], 0)
 
+    def test_healthz_fails_when_state_cannot_be_served(self):  # 2026-12-12: /api/state crashed for hours while Docker said healthy
+        self.assertEqual(self.get("/healthz"), (200, {"ok": True}))
+        server.state["broken"] = object()
+        try:
+            self.assertEqual(self.get("/healthz"), (500, {"ok": False, "error": "TypeError"}))  # error type only: no login needed here
+        finally:
+            server.state.pop("broken")
+
     def test_rejected_save_changes_nothing(self):
         code, r = self.post("/api/config", {"min_soc": 70, "bal_full_soc": 50})  # resume 75 >= pause 50
         self.assertEqual(code, 400)

@@ -947,6 +947,10 @@ def authorized(header, cookie="", proxied=False):
     return False
 
 
+def to_json(obj):
+    return json.dumps(obj, default=lambda o: o.isoformat() if isinstance(o, date) else list(o)).encode()  # deque, date, datetime
+
+
 class Handler(BaseHTTPRequestHandler):
     def _signed_in(self):
         h = self.headers
@@ -963,7 +967,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _json(self, obj, code=200):
-        body = json.dumps(obj, default=lambda o: o.isoformat() if isinstance(o, date) else list(o)).encode()  # deque, date, datetime
+        body = to_json(obj)
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -978,6 +982,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/healthz":  # unauthenticated, for Coolify's health check
+            try:
+                to_json({**state, "config": cfg})  # what /api/state sends: if that can't be encoded, the dashboard is down
+            except Exception as e:
+                return self._json({"ok": False, "error": type(e).__name__}, 500)  # type only: no login here
             return self._json({"ok": True})
         if self.path == "/" and not self._signed_in():
             return self._login_page("" if PASSWORD else NO_PASSWORD)  # a sign-in page (sets a cookie) instead of the browser's basic-auth popup
