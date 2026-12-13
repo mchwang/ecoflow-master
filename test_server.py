@@ -809,9 +809,10 @@ class Http(HttpServer):
 
     def test_state_with_times_in_it_still_loads(self):  # 2026-11-15: a grid-charge start time made /api/state a 502
         server.state["unplannedCharge"] = at(15, 0)
+        server.state["touCharged"] = at(15, 0).date()  # 2026-12-12: a plain date (TOU charge day) did the same
         code, r = self.get("/api/state")
-        self.assertEqual((code, r["unplannedCharge"]), (200, at(15, 0).isoformat()))
-        server.state.pop("unplannedCharge")
+        self.assertEqual((code, r["unplannedCharge"], r["touCharged"]), (200, at(15, 0).isoformat(), at(15, 0).date().isoformat()))
+        server.state.pop("unplannedCharge"); server.state.pop("touCharged")
         self.assertEqual(self.get("/api/day?date=2026-11-04")[1]["readings"], 0)
 
     def test_rejected_save_changes_nothing(self):
