@@ -649,6 +649,33 @@ class Commands(Base):
         br.assert_not_called()
         sr.assert_called_once_with(50)
 
+    def test_wind_raise_from_before_3_pm_is_set_back_when_the_battery_is_below_it(self):  # review: still charging at 3 PM
+        server.cfg["wind_held"] = True
+        s = {"soc": 44, "backupReserveSoc": 50, "solarReserveSoc": 60}
+        with mock.patch.object(server, "set_reserve") as br, mock.patch.object(server, "set_solar_reserve") as sr:
+            server.run_wind(s, 60, "gusts", at(15), True, True)
+        br.assert_called_once_with(s, 20)
+        sr.assert_called_once_with(20)
+
+    def test_wind_at_peak_never_lowers_the_solar_reserve_to_above_the_battery(self):  # review: 60 -> 50 with 35%
+        server.cfg["wind_held"] = True
+        s = {"soc": 35, "backupReserveSoc": 20, "solarReserveSoc": 60}
+        with mock.patch.object(server, "set_reserve") as br, mock.patch.object(server, "set_solar_reserve") as sr:
+            server.run_wind(s, 60, "gusts", at(18), True, True)
+        br.assert_not_called()
+        sr.assert_called_once_with(20)
+
+    def test_skipped_wind_at_peak_shows_the_outage_floor(self):
+        server.cfg.update(margin_min=30, hold_mode="dry-run", lat=1.0)
+        server.fetch()
+        for b in server.demo["batteries"]:
+            b["soc"] = 35
+        windy = {"hourly": [], "sunrise": "06:38", "sunset": "17:04", "gusts": [(at(h), 30) for h in range(24)]}
+        with mock.patch.object(server, "get_weather", return_value=windy):
+            server.tick(at(18))
+        self.assertEqual(server.state["decision"]["battery"]["floor"], 20)
+        self.assertEqual(self.reserves(), [])
+
     def test_grid_charge_for_wind_at_peak_is_a_warning(self):
         server.cfg.update(wind_held=True)
         s = {"gridWatt": 4000, "loadWatt": 500, "solarWatt": 0, "gridOnline": 1, "soc": 55, "solarReserveSoc": 60}

@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Fixes
-- The wind reserve no longer makes the panel charge from the grid at part-peak or peak price. At those hours the app doesn't raise the reserves while the battery is below them, and it keeps the solar reserve at the backup reserve. On 2026-12-23, gusts forecast at 6 and 7 PM raised the reserves above the battery (35-39%): the panel bought 4.8 kWh at peak and the house ran on grid until 9 PM, with 49% left in the battery.
+- The wind reserve no longer makes the panel charge from the grid at part-peak or peak price. At those hours the app doesn't raise the reserves while the battery is below them, and it keeps the solar reserve at the backup reserve. A raise made before 3 PM is set back to the outage reserve if the battery is still below it when the price goes up, and the dashboard then shows the outage reserve as the floor. On 2026-12-23, gusts forecast at 6 and 7 PM raised the reserves above the battery (35-39%): the panel bought 4.8 kWh at peak and the house ran on grid until 9 PM, with 49% left in the battery.
 
 ## 0.5.7 — 2026-12-12
 
