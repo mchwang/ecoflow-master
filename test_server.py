@@ -39,7 +39,7 @@ class Base(unittest.TestCase):
         self.addCleanup(server.db.conn.close)
         server.cfg.clear()
         server.cfg.update(server.DEFAULTS, mode="auto", hold_mode="auto", margin_min=900)  # big margin: charge window open all morning
-        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet", "modeSet", "dpuSet", "touCharged", "windBack"):
+        for k in ("leader", "holder", "lastWould", "lastBal", "onBattery", "lastHold", "unplannedCharge", "solarReset", "forceSwitch", "offAt", "windSet", "windSkip", "modeSet", "dpuSet", "touCharged", "windBack"):
             server.state.pop(k, None)
         server.state["status"] = None
         server.state["log"].clear()                            # log lines from one test mustn't count in the next
@@ -621,6 +621,39 @@ class Commands(Base):
             self.assertEqual((server.demo["backupReserveSoc"], server.demo["solarReserveSoc"]), (20, 20))
             self.assertEqual(self.reserves(), [50, 20])
             self.assertFalse(server.cfg["wind_held"])
+
+    def test_wind_at_peak_never_raises_the_reserves_above_the_battery(self):  # 2026-12-23: 4.8 kWh bought at peak
+        s = {"soc": 35, "backupReserveSoc": 20, "solarReserveSoc": 20}
+        with mock.patch.object(server, "set_reserve") as br, mock.patch.object(server, "set_solar_reserve") as sr:
+            server.run_wind(s, 60, "gusts to 23 mph", at(18), True, True)
+            server.run_wind(s, 60, "gusts to 23 mph", at(18, 30), True, True)
+        br.assert_not_called()
+        sr.assert_not_called()
+        self.assertFalse(server.cfg["wind_held"])
+        self.assertEqual(sum("not raising the reserves at peak" in l for l in server.state["log"]), 1)  # once
+
+    def test_wind_at_peak_keeps_the_solar_reserve_at_the_backup_reserve(self):
+        s = {"soc": 55, "backupReserveSoc": 20, "solarReserveSoc": 20}
+        with mock.patch.object(server, "set_reserve") as br, mock.patch.object(server, "set_solar_reserve") as sr:
+            server.run_wind(s, 60, "gusts", at(17), True, True)  # battery above 50%: the house can use it down to there
+        br.assert_called_once_with(s, 50)
+        sr.assert_called_once_with(50)
+
+    def test_wind_held_off_peak_lowers_the_solar_reserve_at_peak(self):  # 60% would grid-charge as the battery drains
+        server.cfg["wind_held"] = True
+        s = {"soc": 70, "backupReserveSoc": 50, "solarReserveSoc": 60}
+        with mock.patch.object(server, "set_reserve") as br, mock.patch.object(server, "set_solar_reserve") as sr:
+            server.run_wind(s, 60, "gusts", at(14), True, True)  # off-peak: 60% stays
+            sr.assert_not_called()
+            server.run_wind(s, 60, "gusts", at(16), True, True)
+        br.assert_not_called()
+        sr.assert_called_once_with(50)
+
+    def test_grid_charge_for_wind_at_peak_is_a_warning(self):
+        server.cfg.update(wind_held=True)
+        s = {"gridWatt": 4000, "loadWatt": 500, "solarWatt": 0, "gridOnline": 1, "soc": 55, "solarReserveSoc": 60}
+        server.note_grid_charge(s, at(19), False, True, 60)
+        self.assertTrue(any("Warning" in l for l in server.state["log"]))
 
     def test_wind_counts_only_the_next_24_hours(self):  # the forecast also holds yesterday's gusts (past_days=1)
         w = {"gusts": [(at(11), 40), (at(13, day=7), 40)]}     # 1 h ago and 25 h ahead

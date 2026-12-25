@@ -574,7 +574,7 @@ def note_grid_charge(s, now, ours, leader=False, floor=None):
     was, floor = state.get("unplannedCharge"), cfg["outage_reserve_soc"] if floor is None else floor
     on = not ours and bool(s["gridOnline"]) and (into > 500 or (was is not None and into >= 100))
     # While wind holds the reserves up, the panel grid-charging to the wind reserve is the plan, not a fault.
-    if on and was is None and not (cfg["wind_held"] and s["soc"] < floor):
+    if on and was is None and not (cfg["wind_held"] and s["soc"] < floor and tou_period(now)[0] == "off-peak"):
         state["unplannedCharge"] = now
         br, sr = s.get("backupReserveSoc") or 0, s.get("solarReserveSoc") or 0
         # 2026-11-18: 93% -> 97% past the 95% max with both reserves far below and Storm Guard on (gusts forecast)
@@ -616,19 +616,32 @@ def run_wind(s, floor, wind, now, leader, known):
     Only the copy in control on Auto raises; any copy sets back what it raised, but only
     on a known calm forecast: with none loaded yet (restart during an Open-Meteo outage) it keeps them."""
     backup, last = min(floor, PANEL_MAX_RESERVE), state.get("windSet")
+    # At a high price the panel must not grid-charge for wind (2026-12-23: raised to 50%/60% at 6 and 7 PM with the
+    # battery at 35-39%, it bought 4.8 kWh at peak and the house ran on grid until 9 PM). So then the solar reserve
+    # goes no higher than the backup reserve, and neither is raised while the battery is below it.
+    expensive = tou_period(now)[0] != "off-peak"
+    solar = backup if expensive else floor
     if wind and leader and cfg["mode"] == "auto":
-        low_b = (s.get("backupReserveSoc") or 0) < backup
-        low_s = (s.get("solarReserveSoc") or 0) < floor
-        if (low_b or low_s) and (last is None or (now - last).total_seconds() >= SOLAR_RESET_S):
+        br, sr = s.get("backupReserveSoc") or 0, s.get("solarReserveSoc") or 0
+        below = expensive and s["soc"] < backup
+        low_b, low_s = br < backup and not below, sr < solar and not below
+        high_s = expensive and cfg["wind_held"] and sr > solar
+        if below and not state.get("windSkip"):
+            state["windSkip"] = True
+            log(f"Wind: not raising the reserves at {tou_period(now)[0]} price: the battery ({s['soc']:.0f}%) is below "
+                f"{backup:.0f}%, so the panel would charge it from the grid ({wind})")
+        if (low_b or low_s or high_s) and (last is None or (now - last).total_seconds() >= SOLAR_RESET_S):
             if low_b:
                 set_reserve(s, backup)
-            if low_s:
-                set_solar_reserve(floor)
+            if low_s or high_s:
+                set_solar_reserve(solar)
             state["windSet"] = now
             cfg["wind_held"] = True
             save_cfg()
-            log(f"Wind: set the panel's backup reserve to {backup:.0f}% and solar reserve to {floor:.0f}% ({wind})")
-    elif not wind and known and cfg["wind_held"]:
+            log(f"Wind: set the panel's backup reserve to {max(br, backup):.0f}% and solar reserve to {solar:.0f}% ({wind})")
+    if not wind:
+        state["windSkip"] = False
+    if not wind and known and cfg["wind_held"]:
         set_reserve(s, floor)
         if (s.get("solarReserveSoc") or 0) > floor:
             set_solar_reserve(floor)
