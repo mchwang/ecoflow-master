@@ -574,7 +574,7 @@ def note_grid_charge(s, now, ours, leader=False, floor=None):
     was, floor = state.get("unplannedCharge"), cfg["outage_reserve_soc"] if floor is None else floor
     on = not ours and bool(s["gridOnline"]) and (into > 500 or (was is not None and into >= 100))
     # While wind holds the reserves up, the panel grid-charging to the wind reserve is the plan, not a fault.
-    if on and was is None and not (cfg["wind_held"] and s["soc"] < floor):
+    if on and was is None and not (cfg["wind_held"] and s["soc"] < floor and tou_period(now)[0] == "off-peak"):
         state["unplannedCharge"] = now
         br, sr = s.get("backupReserveSoc") or 0, s.get("solarReserveSoc") or 0
         # 2026-11-18: 93% -> 97% past the 95% max with both reserves far below and Storm Guard on (gusts forecast)
@@ -610,25 +610,57 @@ def outage_floor(now, w):
     return cfg["outage_reserve_soc"], None
 
 
+def wind_skipped(s, floor, wind, now):
+    """Gusts forecast at part-peak or peak with the battery below the wind backup reserve: holding it would make the
+    panel charge from the grid at that price (2026-12-23), so the outage reserve applies instead."""
+    return bool(wind) and tou_period(now)[0] != "off-peak" and s["soc"] < min(floor, PANEL_MAX_RESERVE)
+
+
 def run_wind(s, floor, wind, now, leader, known):
     """Wind: raise the panel's backup reserve (the house stops using the battery there; max 50%) and solar reserve
     (the panel grid-charges up to it) to the wind reserve. Calm: set both back to the outage reserve, once.
     Only the copy in control on Auto raises; any copy sets back what it raised, but only
     on a known calm forecast: with none loaded yet (restart during an Open-Meteo outage) it keeps them."""
     backup, last = min(floor, PANEL_MAX_RESERVE), state.get("windSet")
+    # At a high price the panel must not grid-charge for wind (2026-12-23: raised to 50%/60% at 6 and 7 PM with the
+    # battery at 35-39%, it bought 4.8 kWh at peak and the house ran on grid until 9 PM). So then the solar reserve
+    # goes no higher than the backup reserve, neither is raised while the battery is below it, and an earlier raise
+    # is set back then (see wind_skipped).
+    period = tou_period(now)[0]
+    expensive, out = period != "off-peak", cfg["outage_reserve_soc"]
+    solar = backup if expensive else floor
+    resend = last is None or (now - last).total_seconds() >= SOLAR_RESET_S
     if wind and leader and cfg["mode"] == "auto":
-        low_b = (s.get("backupReserveSoc") or 0) < backup
-        low_s = (s.get("solarReserveSoc") or 0) < floor
-        if (low_b or low_s) and (last is None or (now - last).total_seconds() >= SOLAR_RESET_S):
+        br, sr = s.get("backupReserveSoc") or 0, s.get("solarReserveSoc") or 0
+        if wind_skipped(s, floor, wind, now):
+            # a raise from before the price went up (2:50 PM: still charging at 3 PM) is set back too
+            if cfg["wind_held"] and max(br, sr) > out and resend:
+                if br > out:
+                    set_reserve(s, out)
+                if sr > out:
+                    set_solar_reserve(out)
+                state["windSet"], state["windSkip"] = now, True
+                log(f"Wind: set the panel's backup and solar reserves back to {out:.0f}% at {period} price: the battery "
+                    f"({s['soc']:.0f}%) is below {backup:.0f}%, so the panel would charge it from the grid ({wind})")
+            elif not state.get("windSkip"):
+                state["windSkip"] = True
+                log(f"Wind: not raising the reserves at {period} price: the battery ({s['soc']:.0f}%) is below "
+                    f"{backup:.0f}%, so the panel would charge it from the grid ({wind})")
+            return
+        low_b, low_s = br < backup, sr < solar
+        high_s = expensive and cfg["wind_held"] and sr > solar
+        if (low_b or low_s or high_s) and resend:
             if low_b:
                 set_reserve(s, backup)
-            if low_s:
-                set_solar_reserve(floor)
+            if low_s or high_s:
+                set_solar_reserve(solar)
             state["windSet"] = now
             cfg["wind_held"] = True
             save_cfg()
-            log(f"Wind: set the panel's backup reserve to {backup:.0f}% and solar reserve to {floor:.0f}% ({wind})")
-    elif not wind and known and cfg["wind_held"]:
+            log(f"Wind: set the panel's backup reserve to {max(br, backup):.0f}% and solar reserve to {solar:.0f}% ({wind})")
+    if not wind:
+        state["windSkip"] = False
+    if not wind and known and cfg["wind_held"]:
         set_reserve(s, floor)
         if (s.get("solarReserveSoc") or 0) > floor:
             set_solar_reserve(floor)
@@ -750,7 +782,8 @@ def tick(now=None):
         # The panel runs the house from the battery at any hour (down to its backup reserve), so simulate that
         # instead of assuming all solar is stored; and leave room at the deadline for the afternoon's spare sun.
         loads, load_now = load_profile(now), s["loadWatt"] or 0
-        floor, wind = outage_floor(now, w)  # the panel's own reserve moves while we hold the battery
+        wind_floor, wind = outage_floor(now, w)  # the panel's own reserve moves while we hold the battery
+        floor = cfg["outage_reserve_soc"] if wind_skipped(s, wind_floor, wind, now) else wind_floor
         model = (hourly, profile, fallback_kw, loads, load_now, c["capacity_wh"], floor, c["max_soc"])
         if loads:  # without a learned load the fixed target stays (one live reading is too noisy for the evening)
             want = c["min_soc"]
@@ -825,7 +858,7 @@ def tick(now=None):
             hold, hold_why = False, "the panel's TOU schedule is charging the battery from the grid"
         resend_off(s, now, leader)
         run_hold(s, hold, hold_why, leader, now, floor)
-        run_wind(s, floor, wind, now, leader, w is not None or (cfg["lat"], cfg["lon"]) == (0, 0))  # no location: rule off
+        run_wind(s, wind_floor, wind, now, leader, w is not None or (cfg["lat"], cfg["lon"]) == (0, 0))  # no location: rule off
         bal = run_balance(s, c, now, hourly, leader, p1)
         note_battery_use(s, now)
         saved = refresh_savings(now, c["capacity_wh"])
