@@ -104,6 +104,12 @@ class Balance(unittest.TestCase):
         d2 = d1 if d2 is None else d2
         return balance(d1, d2, grid, charging, sun, self.C['bal_sun_left_wh'], paused, self.C)[0]
 
+    def test_storm_mode_never_pauses_a_dpu(self):
+        cfg = {"bal_full_soc": 90, "bal_release_soc": 75, "bal_max_spread": 10}
+        for paused in (0, 2):  # 92% vs 75%: pauses DPU 2, or keeps it paused
+            self.assertEqual(planner.balance(92, 75, True, False, 2000, 500, paused, cfg)[0], 2)
+            self.assertEqual(planner.balance(92, 75, True, False, 2000, 500, paused, {**cfg, "storm_mode": True})[0], 0)
+
     def test_pause_when_dpu1_nearly_full_and_hold_until_release(self):
         self.assertEqual(self.b(85), 0)
         self.assertEqual(self.b(90), 2)

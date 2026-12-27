@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### Storm mode
+- A Storm mode switch next to Mode, for when you expect a storm. While it's on, the batteries charge from the grid to the panel's max level off-peak and stay full until the expensive hours, and no DPU is paused. Your other settings aren't changed and apply again when you turn it off.
+
 ### Fixes
+- Turning a paused DPU back on is now repeated every 5 minutes until the panel reports it on. Before, one missed command left it off, and the app took it for a DPU disabled in the EcoFlow app.
+- Switching Mode from Auto to Off or Dry-run stops the app's own force charge and sets back the reserves it raised, so the panel doesn't keep charging into peak.
+- At 3 PM the raised solar reserve is lowered right away, not up to 15 minutes later.
 - The wind reserve no longer makes the panel charge from the grid at part-peak or peak price. At those hours the app doesn't raise the reserves while the battery is below them, and it keeps the solar reserve at the backup reserve. A raise made before 3 PM is set back to the outage reserve if the battery is still below it when the price goes up, and the dashboard then shows the outage reserve as the floor. On 2026-12-23, gusts forecast at 6 and 7 PM raised the reserves above the battery (35-39%): the panel bought 4.8 kWh at peak and the house ran on grid until 9 PM, with 49% left in the battery.
 
 ## 0.5.7 — 2026-12-12

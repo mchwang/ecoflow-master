@@ -17,7 +17,7 @@ EcoFlow's built-in modes work for a simple setup. They fall short when:
 - **Plans each day from the forecast.** It estimates your solar from the [Open-Meteo](https://open-meteo.com) forecast and from what your panels have actually produced. If that won't carry the house through peak hours, it charges from the grid during cheap off-peak hours, and only as much as the evening needs.
 - **Balances two stacks.** When one stack is much fuller or about to overflow with solar, it pauses the other, so the house draws from the fuller one.
 - **Catches the panel.** If the panel charges from the grid without being told to, or ignores a stop command, the controller sets it back and logs it.
-- **Raises the reserve before wind.** When strong gusts are forecast, it keeps extra charge in case the power goes out.
+- **Raises the reserve before wind.** When strong gusts are forecast, it keeps extra charge in case the power goes out. For a big storm, turn on Storm mode to keep the batteries full outside the expensive hours.
 - **Reports every day:** solar, battery, grid, home use, losses and money saved.
 
 ![Smart charge plan with the hourly solar forecast](docs/screenshots/smart-charge.png)

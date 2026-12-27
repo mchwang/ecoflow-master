@@ -457,14 +457,16 @@ def balance(dpu1_soc, dpu2_soc, grid_online, grid_charging, sun_left, sun_min, p
     paused until they're within 3% (pausing only stops a DPU running the house; its own solar still charges it,
     so the gap closes only while the batteries run the house). And DPU 1 (bigger, sunnier in the afternoon) nearly
     full -> pause DPU 2 so DPU 1 makes room for its afternoon solar, until DPU 1 drops to the release level or
-    5% below DPU 2. Safety releases win over both: grid down (need full backup) and our grid charge running
-    (charge both). No meaningful sun left today (sun_left below sun_min; None = unknown) ends the room rule.
+    5% below DPU 2. Safety releases win over both: grid down (need full backup), our grid charge running
+    (charge both) and storm mode (an outage can take the internet, and with it our resume). No meaningful sun left today (sun_left below sun_min; None = unknown) ends the room rule.
     paused: the DPU we paused now (0 = none). Returns (pause, reason).
     """
     if not grid_online:
         return 0, "grid is down: both batteries available for backup"
     if grid_charging:
         return 0, "grid charging: both batteries charge"
+    if cfg.get("storm_mode"):
+        return 0, "storm mode: both batteries stay on in case of an outage"
     gap, lim = dpu1_soc - dpu2_soc, cfg["bal_max_spread"]
     levels = f"DPU 1 {dpu1_soc:.0f}%, DPU 2 {dpu2_soc:.0f}%"
     if gap <= -lim or (paused == 1 and gap < -3):
