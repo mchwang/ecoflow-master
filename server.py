@@ -87,6 +87,7 @@ DEFAULTS = {
     "bal_dpu1_left_wh": 500,     # ...or, once DPU 1's own solar is learned, less than this much DPU 1 solar (Wh)
     "bal_max_spread": 10,        # pause the fuller DPU when the two are this many % apart
     "bal_paused": 0,             # DPU we paused, 0 = none (persisted, so we only ever resume what we paused)
+    "bal_resume": 0,             # DPU we turned back on that the panel hasn't reported on yet, 0 = none
     # Discharge control: the panel's TOU mode keeps the house on grid off-peak (holds the battery); Self-powered
     # runs the house from the battery down to the backup reserve (releases it, making room for solar).
     "hold_mode": "dry-run",      # off | dry-run | auto
@@ -396,7 +397,7 @@ def reread_soon():
 
 def set_force_charge(s, on, now=None):
     params = {f"ch{b['n']}ForceCharge": "FORCE_CHARGE_ON" if on else "FORCE_CHARGE_OFF" for b in s["batteries"]
-              if b["enabled"] != 0 or b["n"] == cfg["bal_paused"]}  # include a DPU only we paused
+              if b["enabled"] != 0 or b["n"] in (cfg["bal_paused"], cfg["bal_resume"])}  # include a DPU only we paused
     if DEMO:
         for b in demo["batteries"]:
             b["forceCharge"] = params[f"ch{b['n']}ForceCharge"]
@@ -487,7 +488,11 @@ def run_balance(s, c, now, hourly, leader, dpu1_profile):
     bats = {b["n"]: b for b in s["batteries"]}
     if 1 not in bats or 2 not in bats:
         return None
-    off = [n for n in (1, 2) if bats[n]["enabled"] == 0 and n != cfg["bal_paused"]]
+    last, rep = state.get("dpuSet"), s.get("reportedAt")  # no report time in demo data: treat it as fresh
+    if cfg["bal_resume"] and bats[cfg["bal_resume"]]["enabled"] and (last is None or rep is None or rep > last.timestamp()):
+        cfg["bal_resume"] = 0  # the panel took it
+        save_cfg()
+    off = [n for n in (1, 2) if bats[n]["enabled"] == 0 and n not in (cfg["bal_paused"], cfg["bal_resume"])]
     if off:
         return {"hold": 0, "held": cfg["bal_paused"], "mode": cfg["bal_mode"],
                 "why": f"DPU {off[0]} is disabled in the EcoFlow app; leaving both alone"}
@@ -506,14 +511,19 @@ def run_balance(s, c, now, hourly, leader, dpu1_profile):
         if cfg["bal_mode"] == "auto" and leader:
             if cfg["bal_paused"]:  # resume first: never both paused
                 set_dpu(cfg["bal_paused"], True)
-                cfg["bal_paused"] = 0
+                cfg["bal_resume"], cfg["bal_paused"] = cfg["bal_paused"], 0
                 save_cfg()
-            if hold:
+                state["dpuSet"] = now
+                log(why)
+            back = cfg["bal_resume"]
+            if hold and (back in (0, hold) or bats[back]["enabled"]):  # else wait until the other one is back on
                 set_dpu(hold, False)
                 cfg["bal_paused"] = hold
+                if back == hold:
+                    cfg["bal_resume"] = 0
                 save_cfg()
-            log(why)
-            state["dpuSet"] = now
+                state["dpuSet"] = now
+                log(why)
         else:
             act = f"pause DPU {hold}" if hold else f"resume DPU {cfg['bal_paused']}"
             msg = f"[{'standby' if cfg['bal_mode'] == 'auto' else 'dry-run'}] would {act}"
@@ -522,12 +532,17 @@ def run_balance(s, c, now, hourly, leader, dpu1_profile):
             state["lastBal"] = msg
     else:
         state["lastBal"] = None
-        last = state.get("dpuSet")
         if (hold and bats[hold]["enabled"] and cfg["bal_mode"] == "auto" and leader
                 and (last is None or (now - last).total_seconds() >= RESEND_S)):
             set_dpu(hold, False)
             log(f"DPU {hold} still on: sent the pause again")
             state["dpuSet"] = now
+    back, last = cfg["bal_resume"], state.get("dpuSet")
+    if (back and not bats[back]["enabled"] and cfg["bal_mode"] == "auto" and leader
+            and (last is None or (now - last).total_seconds() >= RESEND_S)):
+        set_dpu(back, True)
+        log(f"DPU {back} still off: sent the resume again")
+        state["dpuSet"] = now
     return {"hold": hold, "held": cfg["bal_paused"], "mode": cfg["bal_mode"], "why": why}
 
 
@@ -554,7 +569,7 @@ def resend_off(s, now, leader):
     In Auto, the copy in control sends OFF again while the panel still reports force charge ON.
     The panel may upload only every 15 min, so only a report made after our last OFF counts."""
     stuck = [b["n"] for b in s["batteries"]
-             if b["forceCharge"] == "FORCE_CHARGE_ON" and (b["enabled"] != 0 or b["n"] == cfg["bal_paused"])]
+             if b["forceCharge"] == "FORCE_CHARGE_ON" and (b["enabled"] != 0 or b["n"] in (cfg["bal_paused"], cfg["bal_resume"]))]
     off, rep = state.get("offAt"), s.get("reportedAt")  # no report time in demo data: treat it as fresh
     if (stuck and leader and not cfg["charging_by_us"]  # leader: only ever a copy in Auto
             and (off is None or ((rep is None or rep > off.timestamp()) and (now - off).total_seconds() >= RESEND_S))):
@@ -633,7 +648,8 @@ def run_wind(s, floor, wind, now, leader, known):
     period = tou_period(now)[0]
     expensive, out = period != "off-peak", cfg["outage_reserve_soc"]
     solar = backup if expensive else floor
-    resend = last is None or (now - last).total_seconds() >= SOLAR_RESET_S
+    # a new price period doesn't wait: storm mode turned on at 2:55 PM would grid-charge at 8.7 kW until 3:10
+    resend = last is None or tou_period(last)[0] != period or (now - last).total_seconds() >= SOLAR_RESET_S
     if wind and leader and cfg["mode"] == "auto":
         br, sr = s.get("backupReserveSoc") or 0, s.get("solarReserveSoc") or 0
         if wind_skipped(s, floor, wind, now):
@@ -665,15 +681,16 @@ def run_wind(s, floor, wind, now, leader, known):
             log(f"Wind: set the panel's backup reserve to {max(br, backup):.0f}% and solar reserve to {solar:.0f}% ({wind})")
     if not wind:
         state["windSkip"] = False
-    if not wind and known and cfg["wind_held"]:
-        set_reserve(s, floor)
-        if (s.get("solarReserveSoc") or 0) > floor:
-            set_solar_reserve(floor)
-        over = "Storm mode is off" if cfg["wind_held"] == "storm" else "Wind has passed"
+    # Out of Auto nothing would lower them at 3 PM, and the panel would grid-charge up to them at peak price.
+    if cfg["wind_held"] and (cfg["mode"] != "auto" or (not wind and known)):
+        set_reserve(s, out)
+        if (s.get("solarReserveSoc") or 0) > out:
+            set_solar_reserve(out)
+        over = "Mode is no longer Auto" if cfg["mode"] != "auto" else "Storm mode is off" if cfg["wind_held"] == "storm" else "Wind has passed"
         state["windSet"] = None
         cfg["wind_held"] = False
         save_cfg()
-        log(f"{over}: set the panel's backup and solar reserves back to {floor:.0f}%")
+        log(f"{over}: set the panel's backup and solar reserves back to {out:.0f}%")
         state["windBack"] = now
     back = state.get("windBack")
     # 2026-12-09: the backup reserve stayed at 50% after a windstorm; the panel can ignore the write setting it back
@@ -1119,6 +1136,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("DPU 2 resume level must be below its pause level")
                     if new["storm_mode"] != cfg["storm_mode"]:
                         state["windSet"] = None  # change the reserves now, not up to 15 min after the last write
+                    from_auto = cfg["mode"] == "auto" and new["mode"] != "auto"
+                    if from_auto and state.get("leader") and cfg["charging_by_us"] and state["status"]:
+                        set_force_charge(state["status"], False)  # nothing would stop our charge at 3 PM; if this fails, stay in Auto
+                        new["charging_by_us"] = False
                     to_auto = new["mode"] == "auto" and cfg["mode"] != "auto"
                     if plan:
                         save_plan(plan)

@@ -715,6 +715,38 @@ class Commands(Base):
         self.assertFalse(server.cfg["wind_held"])
         self.assertTrue(any("Storm mode is off" in l for l in server.state["log"]))
 
+    def test_reserves_are_lowered_at_3_pm_without_the_15_minute_wait(self):
+        server.cfg["storm_mode"] = True
+        s = {"soc": 90, "backupReserveSoc": 50, "solarReserveSoc": 20}
+        with mock.patch.object(server, "set_solar_reserve") as sr:
+            server.run_wind(s, 95, "storm", at(14, 55), True, True)
+            s["solarReserveSoc"] = 95
+            server.run_wind(s, 95, "storm", at(14, 59), True, True)
+            server.run_wind(s, 95, "storm", at(15), True, True)
+            server.run_wind(s, 95, "storm", at(15, 1), True, True)  # the panel hasn't reported it yet: don't resend
+        self.assertEqual([c.args for c in sr.call_args_list], [(95,), (50,)])
+
+    def test_leaving_auto_sets_raised_reserves_back(self):  # else the panel grid-charges to 95% at peak
+        for mode in ("off", "dry-run"):
+            server.cfg.update(mode=mode, storm_mode=True, wind_held="storm")
+            s = {"soc": 80, "backupReserveSoc": 50, "solarReserveSoc": 95}
+            with mock.patch.object(server, "set_reserve") as br, mock.patch.object(server, "set_solar_reserve") as sr:
+                server.run_wind(s, 95, "storm", at(11), False, True)
+                server.run_wind(s, 95, "storm", at(11, 1), False, True)
+            br.assert_called_once_with(s, 20)
+            sr.assert_called_once_with(20)
+
+    def test_storm_mode_keeps_holding_when_the_panel_charges_by_itself(self):
+        server.cfg.update(storm_mode=True, margin_min=30)
+        server.fetch()
+        server.demo.update(gridOnline=1, soc=100, smartBackupMode=server.TOU, gridWatt=6000, loadWatt=500)
+        for b in server.demo["batteries"]:
+            b["soc"] = 100
+        server.tick(at(2))
+        self.assertIsNotNone(server.state["unplannedCharge"])
+        self.assertTrue(server.state["decision"]["battery"]["hold"])
+        self.assertIsNone(server.state.get("touCharged"))
+
     def test_wind_counts_only_the_next_24_hours(self):  # the forecast also holds yesterday's gusts (past_days=1)
         w = {"gusts": [(at(11), 40), (at(13, day=7), 40)]}     # 1 h ago and 25 h ahead
         self.assertEqual(server.outage_floor(at(12), w), (20, None))
@@ -841,6 +873,38 @@ class Commands(Base):
         server.tick(at(1, 2 * server.RESEND_S // 60))          # taken now: nothing more to send
         self.assertEqual(self.dpu2.call_count, 2)
 
+    def test_resends_a_resume_the_panel_has_not_taken(self):  # else DPU 2 stays off through an outage
+        server.cfg.update(margin_min=30, bal_mode="auto", storm_mode=True, bal_paused=2)
+        server.fetch()
+        b1, b2 = server.demo["batteries"]
+        server.demo["soc"] = b1["soc"] = b2["soc"] = 100       # full: no grid charge at 1 AM
+        b2["enabled"] = 0
+        server.tick(at(1))
+        b2["enabled"] = 0                                      # the panel ignored it
+        server.tick(at(1, 4))
+        self.assertEqual(self.dpu2.call_count, 1)              # not before RESEND_S
+        server.tick(at(1, 5))
+        self.assertEqual([c.args for c in self.dpu2.call_args_list], [(2, True), (2, True)])
+        server.demo["reportedAt"] = at(1, 4).timestamp()       # on, but in a report from before our last send
+        server.tick(at(1, 6))
+        self.assertEqual(server.cfg["bal_resume"], 2)
+        server.demo["reportedAt"] = at(1, 7).timestamp()
+        server.tick(at(1, 7))
+        self.assertEqual(server.cfg["bal_resume"], 0)
+        b2["enabled"] = 0                                      # now turned off in the EcoFlow app: leave it
+        server.tick(at(1, 15))
+        self.assertEqual(self.dpu2.call_count, 2)
+
+    def test_never_pauses_one_dpu_while_the_other_is_still_off(self):
+        server.cfg.update(margin_min=30, bal_mode="auto", bal_resume=1)
+        server.fetch()
+        b1, b2 = server.demo["batteries"]
+        b1["soc"], b2["soc"], b1["enabled"] = 90, 60, 0        # wants to pause DPU 2; DPU 1 isn't back yet
+        server.tick(at(1))
+        self.assertEqual([c.args for c in self.dpu2.call_args_list], [(1, True)])
+        server.tick(at(1, 1))
+        self.assertEqual([c.args for c in self.dpu2.call_args_list], [(1, True), (2, False)])
+
     def test_balancing_keeps_dpus_within_ten_percent(self):
         server.cfg.update(margin_min=30, bal_mode="auto")       # no grid charge at 1 AM
         server.fetch()
@@ -915,6 +979,25 @@ class Http(HttpServer):
             self.assertEqual(self.get("/healthz"), (500, {"ok": False, "error": "TypeError"}))  # error type only: no login needed here
         finally:
             server.state.pop("broken")
+
+    def test_storm_mode_switch_changes_the_reserves_at_once(self):
+        server.fetch()
+        now = datetime.now(TZ)
+        server.state["windSet"] = now                          # we wrote the reserves a moment ago
+        with mock.patch.object(server, "tick"):
+            self.post("/api/config", {"storm_mode": True})
+        self.assertIsNone(server.state["windSet"])
+
+    def test_leaving_auto_stops_our_own_force_charge(self):
+        server.fetch()
+        server.state.update(status=server.demo, leader=True)
+        server.cfg["charging_by_us"] = True
+        with mock.patch.object(server, "set_force_charge", side_effect=RuntimeError("EcoFlow is down")):
+            self.assertEqual(self.post("/api/config", {"mode": "off"})[0], 400)
+        self.assertEqual(server.cfg["mode"], "auto")           # not stopped: still in Auto, which will stop it
+        self.assertEqual(self.post("/api/config", {"mode": "off"})[0], 200)
+        self.assertEqual(self.panel(), ["FORCE_CHARGE_OFF"] * 2)
+        self.assertFalse(server.cfg["charging_by_us"])
 
     def test_storm_mode_is_a_true_or_false_setting(self):
         self.assertEqual(self.post("/api/config", {"storm_mode": "on"})[0], 400)

@@ -16,13 +16,15 @@ The app holds or releases the battery by switching the panel's operating mode (`
 
 High wind raises the risk of a power outage. When the forecast (Open-Meteo, the same location as the solar forecast) has a gust over 20 mph in the next 24 hours, the outage reserve becomes 60%. The copy in control on Auto then sets the panel's backup reserve to 50% and its solar reserve to 60%. The backup reserve stays at 50% because the panel stored 50% when sent 60% (2026-11-18). The house stops drawing from the battery at the backup reserve, and the panel charges from the grid up to the solar reserve, even at peak price. At part-peak and peak price the app never makes the panel buy power for wind: it raises nothing while the battery is below the backup reserve, and it keeps the solar reserve at the backup reserve (2026-12-23: reserves raised above a 35-39% battery at 6 and 7 PM bought 4.8 kWh at peak). When the forecast is calm again, the app sets both back to the outage reserve, once. Both numbers are settings (`wind_gust_mph`, `wind_reserve_soc`). With no location set, there is no wind forecast and the rule is off.
 
+When Mode leaves Auto, the app stops its own force charge and sets the reserves it raised back to the outage reserve, because nothing would lower them at 3 pm.
+
 ### Storm mode
 
 Storm mode (`storm_mode`, the switch next to Mode) is for a storm you expect. It stays on until you turn it off, whatever the forecast says, and needs Mode on Auto. While it's on:
 
 - The outage reserve is the panel's max charge level instead of 60%, so off-peak the panel charges from the grid up to it. The limits at part-peak and peak price above still apply: the house uses the battery then, down to the panel's 50% backup reserve.
 - With Battery hold on Auto, the battery is held off-peak even if some solar is wasted.
-- With DPU balancing on Auto, no DPU is paused, and one that is paused is resumed. If an outage also takes the internet down, the app couldn't resume it.
+- With DPU balancing on Auto, no DPU is paused, and one that is paused is resumed; the app repeats that every 5 minutes until the panel reports it on. If an outage also takes the internet down, the app couldn't resume it.
 
 ## Unplanned grid charging
 
