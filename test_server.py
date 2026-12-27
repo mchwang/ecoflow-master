@@ -682,6 +682,39 @@ class Commands(Base):
         server.note_grid_charge(s, at(19), False, True, 60)
         self.assertTrue(any("Warning" in l for l in server.state["log"]))
 
+    def test_storm_mode_fills_and_holds_the_battery_with_both_dpus_on(self):
+        server.cfg.update(storm_mode=True, bal_mode="auto", bal_paused=2)
+        server.fetch()
+        server.demo.update(gridOnline=1, maxChargeSoc=95, smartBackupMode=server.SELF_POWERED)
+        for b, soc in zip(server.demo["batteries"], (95, 75)):  # DPU 1 full in the sun: normally released, DPU 2 paused
+            b["soc"] = soc
+        server.demo["batteries"][1]["enabled"] = 0
+        sunny = {"hourly": [(at(h), 600, 0) for h in range(8, 17)], "sunrise": "06:38", "sunset": "17:04", "gusts": []}
+        server.state["touCharged"] = at(12).date()  # no reason to release it in storm mode
+        with mock.patch.object(server, "get_weather", return_value=sunny):
+            server.tick(at(12))
+            self.assertEqual((server.demo["backupReserveSoc"], server.demo["solarReserveSoc"]), (50, 95))
+            self.assertEqual(self.modes(), [server.TOU])
+            self.assertEqual([c.args for c in self.dpu2.call_args_list], [(2, True)])
+            server.demo["soc"] = 90
+            server.tick(at(15))                                # expensive: the battery runs the house, no grid charging
+            self.assertEqual(self.modes()[-1], server.SELF_POWERED)
+            self.assertEqual(server.demo["solarReserveSoc"], 50)
+
+    def test_storm_mode_off_sets_the_reserves_back(self):
+        server.cfg.update(storm_mode=False, wind_held="storm")
+        s = {"soc": 95, "backupReserveSoc": 50, "solarReserveSoc": 95}
+        with mock.patch.object(server, "set_reserve") as br, mock.patch.object(server, "set_solar_reserve") as sr:
+            server.run_wind(s, 60, "gusts", at(10), True, True)  # still windy, off-peak: down to the wind reserve
+            br.assert_not_called()
+            sr.assert_called_once_with(60)
+            server.cfg["wind_held"] = "storm"
+            server.run_wind(s, 20, None, at(10), True, True)     # calm: down to the outage reserve
+            br.assert_called_once_with(s, 20)
+            sr.assert_called_with(20)
+        self.assertFalse(server.cfg["wind_held"])
+        self.assertTrue(any("Storm mode is off" in l for l in server.state["log"]))
+
     def test_wind_counts_only_the_next_24_hours(self):  # the forecast also holds yesterday's gusts (past_days=1)
         w = {"gusts": [(at(11), 40), (at(13, day=7), 40)]}     # 1 h ago and 25 h ahead
         self.assertEqual(server.outage_floor(at(12), w), (20, None))
@@ -882,6 +915,12 @@ class Http(HttpServer):
             self.assertEqual(self.get("/healthz"), (500, {"ok": False, "error": "TypeError"}))  # error type only: no login needed here
         finally:
             server.state.pop("broken")
+
+    def test_storm_mode_is_a_true_or_false_setting(self):
+        self.assertEqual(self.post("/api/config", {"storm_mode": "on"})[0], 400)
+        self.assertEqual(self.post("/api/config", {"storm_mode": True})[0], 200)
+        self.assertIs(server.cfg["storm_mode"], True)
+        self.assertEqual(json.loads(server.CONFIG_FILE.read_text())["storm_mode"], True)
 
     def test_rejected_save_changes_nothing(self):
         code, r = self.post("/api/config", {"min_soc": 70, "bal_full_soc": 50})  # resume 75 >= pause 50

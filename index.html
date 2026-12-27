@@ -414,6 +414,13 @@
         <button class="ghost" type="button" id="take" onclick="takeControl()" hidden><svg class="ic"><use href="#i-shield"/></svg>Take control</button>
       </div>
       <div class="row">
+        <span class="mute" id="storm-l">Storm mode</span>
+        <div class="seg" id="storm" role="radiogroup" aria-labelledby="storm-l" aria-describedby="storm-note">
+          <label><input type="radio" name="storm" value="off"><span>Off</span></label>
+          <label><input type="radio" name="storm" value="on"><span><svg class="ic sm"><use href="#i-shield"/></svg>On</span></label>
+        </div>
+      </div>
+      <div class="row">
         <div class="row" id="force-btns">
           <button class="ghost" type="button" onclick="askForce(true)"><svg class="ic"><use href="#i-power"/></svg>Force charge on</button>
           <button class="ghost" type="button" onclick="askForce(false)"><svg class="ic"><use href="#i-power"/></svg>Force charge off</button>
@@ -425,6 +432,7 @@
         </div>
       </div>
     </div>
+    <p class="caption" id="storm-note" hidden></p>
 
       <dialog id="cfg-dlg" aria-labelledby="cfg-h">
       <h2 id="cfg-h"><svg class="ic"><use href="#i-sliders"/></svg>Settings</h2>
@@ -706,6 +714,10 @@ async function refresh() {
   $('raw').textContent = JSON.stringify(st.raw, null, 2);
 
   for (const r of document.querySelectorAll('#mode input')) r.checked = r.value === st.config.mode;
+  for (const r of document.querySelectorAll('#storm input')) r.checked = (r.value === 'on') === st.config.storm_mode;
+  $('storm-note').hidden = !st.config.storm_mode;
+  $('storm-note').textContent = st.config.mode !== 'auto' ? 'Storm mode is on, but it does nothing until Mode is Auto.'
+    : `Storm mode: off-peak, the batteries charge to ${s.maxChargeSoc || 100}% from the grid and stay full. From ${t12(st.decision.effective.offpeak_end)} the house can use them down to 50%. Both DPUs stay on. Turn it off when the storm has passed.`;
   const c = st.control;
   if (c) {
     const auto = st.config.mode === 'auto';
@@ -739,6 +751,8 @@ async function saveCfg(e) {
 
 for (const r of document.querySelectorAll('#mode input'))
   r.addEventListener('change', () => post('/api/config', { mode: r.value }));
+for (const r of document.querySelectorAll('#storm input'))
+  r.addEventListener('change', async () => { const x = await post('/api/config', { storm_mode: r.value === 'on' }); if (x.error) showError(x.error); else refresh(); });
 
 function showError(msg) { $('err').hidden = false; $('err').innerHTML = icon('alert', 'ic') + `<span>${esc(msg)}</span>`; }
 function askForce(v) {

@@ -94,6 +94,7 @@ DEFAULTS = {
     "reserve_held": None,        # reserve % an older version set to hold the battery; run_hold sets it back once
     "wind_gust_mph": 20,         # a forecast gust above this in the next 24 h counts as outage risk...
     "wind_reserve_soc": 60,      # ...and raises the outage reserve to this %
+    "storm_mode": False,         # the user expects a storm: full batteries off-peak and no DPU paused, until turned off
     "wind_held": False,          # we raised the panel's reserves for wind (persisted, so we always set them back)
 }
 NUMERIC = {"outage_reserve_soc", "wind_gust_mph", "wind_reserve_soc", "bal_dpu1_left_wh", "bal_full_soc", "bal_release_soc", "bal_sun_left_wh", "bal_max_spread", "min_soc", "min_soc_cloudy", "sunny_after_wh", "lat", "lon", "pv_kw", "pv_pr", "capacity_wh", "charge_w", "margin_min"}
@@ -602,8 +603,11 @@ def note_grid_charge(s, now, ours, leader=False, floor=None):
 PANEL_MAX_RESERVE = 50  # backupReserveSoc 60 read back as 50 twice on 2026-11-18: the panel's limit
 
 
-def outage_floor(now, w):
-    """The outage reserve: the wind reserve while a gust above the limit is forecast in the next 24 h."""
+def outage_floor(now, w, max_soc=100):
+    """The outage reserve: the panel's max charge level in storm mode, else the wind reserve while a gust above
+    the limit is forecast in the next 24 h."""
+    if cfg["storm_mode"]:
+        return max_soc, "storm mode is on"
     peak = max((g for t, g in (w or {}).get("gusts", []) if g is not None and now < t <= now + timedelta(hours=24)), default=0)
     if peak > cfg["wind_gust_mph"]:
         return max(cfg["outage_reserve_soc"], cfg["wind_reserve_soc"]), f"gusts to {peak:.0f} mph forecast in the next 24 h"
@@ -648,14 +652,15 @@ def run_wind(s, floor, wind, now, leader, known):
                     f"{backup:.0f}%, so the panel would charge it from the grid ({wind})")
             return
         low_b, low_s = br < backup, sr < solar
-        high_s = expensive and cfg["wind_held"] and sr > solar
+        storm_over = cfg["wind_held"] == "storm" and not cfg["storm_mode"]  # still windy: back down to the wind reserve
+        high_s = (expensive or storm_over) and cfg["wind_held"] and sr > solar
         if (low_b or low_s or high_s) and resend:
             if low_b:
                 set_reserve(s, backup)
             if low_s or high_s:
                 set_solar_reserve(solar)
             state["windSet"] = now
-            cfg["wind_held"] = True
+            cfg["wind_held"] = "storm" if cfg["storm_mode"] else True
             save_cfg()
             log(f"Wind: set the panel's backup reserve to {max(br, backup):.0f}% and solar reserve to {solar:.0f}% ({wind})")
     if not wind:
@@ -664,10 +669,11 @@ def run_wind(s, floor, wind, now, leader, known):
         set_reserve(s, floor)
         if (s.get("solarReserveSoc") or 0) > floor:
             set_solar_reserve(floor)
+        over = "Storm mode is off" if cfg["wind_held"] == "storm" else "Wind has passed"
         state["windSet"] = None
         cfg["wind_held"] = False
         save_cfg()
-        log(f"Wind has passed: set the panel's backup and solar reserves back to {floor:.0f}%")
+        log(f"{over}: set the panel's backup and solar reserves back to {floor:.0f}%")
         state["windBack"] = now
     back = state.get("windBack")
     # 2026-12-09: the backup reserve stayed at 50% after a windstorm; the panel can ignore the write setting it back
@@ -782,7 +788,7 @@ def tick(now=None):
         # The panel runs the house from the battery at any hour (down to its backup reserve), so simulate that
         # instead of assuming all solar is stored; and leave room at the deadline for the afternoon's spare sun.
         loads, load_now = load_profile(now), s["loadWatt"] or 0
-        wind_floor, wind = outage_floor(now, w)  # the panel's own reserve moves while we hold the battery
+        wind_floor, wind = outage_floor(now, w, c["max_soc"])  # the panel's own reserve moves while we hold the battery
         floor = cfg["outage_reserve_soc"] if wind_skipped(s, wind_floor, wind, now) else wind_floor
         model = (hourly, profile, fallback_kw, loads, load_now, c["capacity_wh"], floor, c["max_soc"])
         if loads:  # without a learned load the fixed target stays (one live reading is too noisy for the evening)
@@ -812,7 +818,10 @@ def tick(now=None):
         full_in_sun = daylight and any(x["enabled"] and x["soc"] >= c["max_soc"] - 1 for x in s["batteries"])
         hold, hold_why = hold_battery(period, bool(s["gridOnline"]), held_waste / 1000, s.get("smartBackupMode") == TOU,
                                       margin_waste / 1000, full_in_sun)
-        if hold and state.get("touCharged") == now.date():
+        storm = cfg["storm_mode"] and bool(s["gridOnline"]) and period == "off-peak"
+        if storm:  # a full battery matters more than solar it can't store or a TOU charge
+            hold, hold_why = True, "storm mode: the battery is kept full in case of an outage"
+        elif hold and state.get("touCharged") == now.date():
             hold, hold_why = False, "the panel's TOU schedule grid-charged the battery today, so it isn't held in TOU mode again until tomorrow"
         held_now = hold and cfg["hold_mode"] == "auto"  # only plan on a hold we actually send
         sim = held_sim if held_now else simulate(now, deadline, s["soc"], *model)  # held: house on grid until the deadline
@@ -853,7 +862,7 @@ def tick(now=None):
         # Safety first: a failing write below (reserve, wind, DPU pause) must not skip the OFF resend.
         note_grid_charge(s, now, cfg["charging_by_us"], leader, floor)
         # 2026-12-08: TOU mode follows the app's own schedule, which grid-charged both DPUs at 4 kW during a hold
-        if hold and s.get("smartBackupMode") == TOU and state.get("unplannedCharge"):
+        if hold and not storm and s.get("smartBackupMode") == TOU and state.get("unplannedCharge"):
             state["touCharged"] = now.date()
             hold, hold_why = False, "the panel's TOU schedule is charging the battery from the grid"
         resend_off(s, now, leader)
@@ -1095,6 +1104,8 @@ class Handler(BaseHTTPRequestHandler):
                                 plan = planner.load_plan(text)  # raises ValueError naming the problem
                         elif k in ("mode", "bal_mode", "hold_mode") and v in ("off", "dry-run", "auto"):
                             new[k] = v
+                        elif k == "storm_mode" and isinstance(v, bool):
+                            new[k] = v
                         elif k in NUMERIC:
                             v = float(v)
                             if (v < 0 and k not in ("lat", "lon")) or (k in ("min_soc", "min_soc_cloudy", "bal_full_soc", "bal_release_soc", "bal_max_spread", "outage_reserve_soc", "wind_reserve_soc") and v > 100):
@@ -1106,6 +1117,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("DPU spread limit must be more than 3%")
                     if new["bal_release_soc"] >= new["bal_full_soc"]:
                         raise ValueError("DPU 2 resume level must be below its pause level")
+                    if new["storm_mode"] != cfg["storm_mode"]:
+                        state["windSet"] = None  # change the reserves now, not up to 15 min after the last write
                     to_auto = new["mode"] == "auto" and cfg["mode"] != "auto"
                     if plan:
                         save_plan(plan)
